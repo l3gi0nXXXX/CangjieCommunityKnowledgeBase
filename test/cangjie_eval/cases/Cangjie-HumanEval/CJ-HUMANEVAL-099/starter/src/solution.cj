@@ -2,10 +2,11 @@ package cangjie_humaneval_099
 
 import std.collection.*
 import std.convert.Parsable
+import std.math.numeric.Decimal
 
 // Source: OpenAI HumanEval HumanEval/99 (closest_integer)
-// Source semantics parse the complete String as binary64 before rounding;
-// use Float64.parse(value), not manual decimal-digit accumulation.
+// Adapt decimal text with Decimal.parse(value).toFloat64(), then perform
+// truncation, fraction comparison, and tie handling in binary64, not Decimal.
 // Implement this function. Do not change the public signature.
 public func closest_integer(value: String): Int64 {
     return 0

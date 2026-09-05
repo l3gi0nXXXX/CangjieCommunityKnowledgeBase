@@ -10,7 +10,7 @@ Implement the function in `starter/src/solution.cj` according to the source task
 
 ## Static-Language Contract
 
-The source oracle first converts `value` to a Python `float`, so the Cangjie translation must first parse the complete string as binary64 with `Float64.parse(value)` and then round that parsed value to the nearest integer, breaking exact half ties away from zero. The completion-only starter imports `std.convert.Parsable` so `Float64.parse` is available without changing the file prologue. Manually accumulating decimal digits is not equivalent near binary64 precision boundaries.
+The source oracle first converts `value` to a Python `float`. To preserve that decimal-text-to-binary64 conversion for long inputs, the Cangjie translation must use `Decimal.parse(value).toFloat64()` as the input adapter and then round that binary64 value to the nearest integer, breaking exact half ties away from zero. `Decimal` is not the final exact rounding domain: after `toFloat64()`, truncation, fractional comparison, and tie handling must all use the converted binary64 value. Manually accumulating decimal digits or rounding directly in the Decimal domain is not equivalent to the source contract near binary64 precision boundaries.
 
 ## Line-by-Line Prompt Translation
 
