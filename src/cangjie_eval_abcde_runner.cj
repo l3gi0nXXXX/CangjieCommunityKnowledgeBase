@@ -565,6 +565,7 @@ private func ckbAbcdeCompletionEvents(raw: String): ArrayList<JsonObject> {
 private class CkbAbcdeNativeStructuredResult {
     public var ok: Bool = false
     public var present: Bool = false
+    public var wrappedNameFallback: Bool = false
     public var solutionCj: String = ""
     public var diagnostic: String = "malformed_json"
     public init() {}
@@ -583,6 +584,8 @@ private func ckbAbcdeNativeStructuredResult(events: ArrayList<JsonObject>): CkbA
     var nativeIndex: Int64 = -1
     var nativeId = ""
     var nativeAssistantModel = ""
+    var nativeRawName = ""
+    var wrappedNameFallback = false
     var nativeInput: Option<JsonObject> = None
     for (index in 0..events.size) {
         let event = events[index]
@@ -597,13 +600,31 @@ private func ckbAbcdeNativeStructuredResult(events: ArrayList<JsonObject>): CkbA
             let entry = value.asObject()
             if (ckbAbcdeStrictJsonString(entry, "type") != "tool_use") { continue }
             toolCount += 1
-            if (ckbAbcdeStrictJsonString(entry, "name") == "StructuredOutput" && content.size == 1) {
+            let rawName = ckbAbcdeStrictJsonString(entry, "name")
+            var isNative = rawName == "StructuredOutput"
+            var wrappedInput: Option<JsonObject> = None
+            if (!isNative) {
+                try {
+                    let wrapper = JsonValue.fromStr(rawName).asObject()
+                    if (wrapper.getFields().size == 2 && ckbAbcdeManifestString(wrapper, "name") == "StructuredOutput") {
+                        let arguments = wrapper.get("arguments").getOrThrow().asObject()
+                        if (arguments.getFields().size == 1) { wrappedInput = Some<JsonObject>(arguments);isNative = true }
+                    }
+                } catch (_: Exception) {}
+            }
+            if (isNative && content.size == 1) {
                 nativeCount += 1
                 nativeIndex = index
                 nativeId = ckbAbcdeStrictJsonString(entry, "id")
                 nativeAssistantModel = ckbAbcdeStrictJsonString(event.get("message").getOrThrow().asObject(), "model")
                 if (entry.getFields().size != 4) { result.diagnostic="completion_schema_invalid";return result }
-                nativeInput = Some<JsonObject>(entry.get("input").getOrThrow().asObject())
+                let directInput = entry.get("input").getOrThrow().asObject()
+                match (wrappedInput) {
+                    case Some(arguments) =>
+                        if (directInput.getFields().size != 0) { result.diagnostic="completion_schema_invalid";return result }
+                        nativeInput = Some<JsonObject>(arguments);wrappedNameFallback = true;nativeRawName = rawName
+                    case None => nativeInput = Some<JsonObject>(directInput)
+                }
             }
         }
     }
@@ -627,12 +648,16 @@ private func ckbAbcdeNativeStructuredResult(events: ArrayList<JsonObject>): CkbA
         catch (_: Exception) { return result }
     if (content.size != 1) { return result }
     let entry = try { content[0].asObject() } catch (_: Exception) { return result }
-    if (entry.getFields().size != 3 || ckbAbcdeStrictJsonString(entry, "type") != "tool_result" ||
-        ckbAbcdeStrictJsonString(entry, "tool_use_id") != nativeId ||
+    if (ckbAbcdeStrictJsonString(entry, "type") != "tool_result" || ckbAbcdeStrictJsonString(entry, "tool_use_id") != nativeId) { return result }
+    if (wrappedNameFallback) {
+        let expected = "<tool_use_error>Error: No such tool available: ${nativeRawName}</tool_use_error>"
+        if (entry.getFields().size != 4 || !ckbAbcdeStrictJsonBool(entry, "is_error") ||
+            ckbAbcdeStrictJsonString(entry, "content") != expected) { return result }
+    } else if (entry.getFields().size != 3 ||
         ckbAbcdeStrictJsonString(entry, "content") != "Structured output provided successfully") { return result }
     if (solution.toArray().size > 262144) { result.diagnostic="solution_too_large";return result }
     if (solution == "") { result.diagnostic="completion_empty";return result }
-    result.ok=true;result.solutionCj=solution;result.diagnostic="ok"
+    result.ok=true;result.wrappedNameFallback=wrappedNameFallback;result.solutionCj=solution;result.diagnostic="ok"
     result
 }
 
@@ -661,6 +686,16 @@ public func ckbAbcdeExtractSingleCompletion(bytes: Array<UInt8>): CkbAbcdeSingle
         }
         if (terminalIndex != events.size - 1) { result.diagnostic="malformed_json";return result }
         let terminalObject=terminal.getOrThrow()
+        if (native.ok && native.wrappedNameFallback && ckbAbcdeManifestString(terminalObject,"type")=="result" &&
+            ckbAbcdeManifestString(terminalObject,"subtype")=="error_max_turns" &&
+            terminalObject.get("is_error").getOrThrow().asBool().getValue()) {
+            let usage=terminalObject.get("modelUsage").getOrThrow().asObject()
+            if(usage.getFields().size!=1){result.diagnostic="completion_observed_model_mismatch";return result}
+            match(usage.get("GLM-5.2")){case Some(_)=>() case None=>result.diagnostic="completion_observed_model_mismatch";return result}
+            result.ok=true;result.diagnostic="ok";result.solutionCj=native.solutionCj
+            result.answerHash=benchmarkGapSha256(native.solutionCj);result.completionCount=1
+            return result
+        }
         if(ckbAbcdeManifestString(terminalObject,"type")!="result"||ckbAbcdeManifestString(terminalObject,"subtype")!="success"||
             terminalObject.get("is_error").getOrThrow().asBool().getValue()){result.diagnostic="completion_unsuccessful_result";return result}
         let usage=terminalObject.get("modelUsage").getOrThrow().asObject()

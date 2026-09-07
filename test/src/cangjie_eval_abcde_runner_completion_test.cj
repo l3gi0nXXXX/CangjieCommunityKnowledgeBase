@@ -498,6 +498,9 @@ public class CangjieEvalAbcdeRunnerCompletionTest {
         @Expect(recovered.completionCount,1);@Expect(recovered.toolCallCount,0)
         let fullStream=ckbAbcdeExtractSingleCompletion((native+"\n"+p3Terminal(solution)).toArray())
         @Expect(fullStream.ok,true);@Expect(fullStream.solutionCj,solution)
+        let wrapped=ckbAbcdeExtractSingleCompletion(tcWrappedNativeStructuredCompletion(solution).toArray())
+        @Expect(wrapped.ok,true);@Expect(wrapped.solutionCj,solution)
+        @Expect(wrapped.completionCount,1);@Expect(wrapped.toolCallCount,0)
         let assessment=ckbAbcdeAssessSample(native,"GLM-5.2")
         @Expect(assessment.completeResult,true);@Expect(assessment.identityMatched,true)
         @Expect(assessment.sampleAttempt,1);@Expect(assessment.terminalResultCount,1)
@@ -521,6 +524,15 @@ public class CangjieEvalAbcdeRunnerCompletionTest {
             "completion_tool_use_forbidden")
         @Expect(ckbAbcdeExtractSingleCompletion((native+"\n"+p3Terminal(solution+" // drift")).toArray()).diagnostic,
             "completion_schema_invalid")
+        let wrapped=tcWrappedNativeStructuredCompletion(solution)
+        @Expect(ckbAbcdeExtractSingleCompletion(wrapped.replace("\\\"arguments\\\":", "\\\"extra\\\":1,\\\"arguments\\\":").toArray()).ok,false)
+        @Expect(ckbAbcdeExtractSingleCompletion(wrapped.replace("\\\"solution_cj\\\":", "\\\"extra\\\":1,\\\"solution_cj\\\":").toArray()).ok,false)
+        @Expect(ckbAbcdeExtractSingleCompletion(wrapped.replace("\"input\":{}", "\"input\":{\"solution_cj\":\"forged\"}").toArray()).ok,false)
+        @Expect(ckbAbcdeExtractSingleCompletion(wrapped.replace("No such tool available", "forged tool failure").toArray()).ok,false)
+        @Expect(ckbAbcdeExtractSingleCompletion(wrapped.replace("\"is_error\":true", "\"is_error\":false").toArray()).ok,false)
+        @Expect(ckbAbcdeExtractSingleCompletion(wrapped.replace("error_max_turns", "error_during_execution").toArray()).ok,false)
+        @Expect(ckbAbcdeExtractSingleCompletion(wrapped.replace("\"GLM-5.2\":{}", "\"other-model\":{}").toArray()).diagnostic,
+            "completion_observed_model_mismatch")
         @Expect(ckbAbcdeExtractSingleCompletion("{malformed".toArray()).diagnostic,"malformed_json")
         @Expect(ckbAbcdeExtractSingleCompletion([UInt8(0xff),UInt8(0xfe)]).diagnostic,"invalid_response_encoding")
     }
@@ -587,3 +599,11 @@ private func p3Terminal(solution:String):String{p3TerminalFields("\"solution_cj\
 private func p3TerminalFields(fields:String):String{"{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"modelUsage\":{\"GLM-5.2\":{}},\"structured_output\":{${fields}}}"}
 private func tcNativeToolUse(solution:String,id:String):String{"{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"model\":\"glm-5.2\",\"content\":[{\"type\":\"tool_use\",\"name\":\"StructuredOutput\",\"id\":\"${id}\",\"input\":{\"solution_cj\":\"${ckbAbcdeJsonEscape(solution)}\"}}]}}"}
 private func tcNativeStructuredCompletion(solution:String):String{"{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"GLM-5.2\"}\n"+tcNativeToolUse(solution,"native-1")+"\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"native-1\",\"content\":\"Structured output provided successfully\"}]}}"}
+private func tcWrappedNativeStructuredCompletion(solution:String):String{
+    let rawName="{\"name\": \"StructuredOutput\", \"arguments\": {\"solution_cj\": \"${ckbAbcdeJsonEscape(solution)}\"}}"
+    let failure="<tool_use_error>Error: No such tool available: ${rawName}</tool_use_error>"
+    "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"GLM-5.2\"}\n"+
+        "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"model\":\"glm-5.2\",\"content\":[{\"type\":\"tool_use\",\"id\":\"wrapped-1\",\"name\":\"${ckbAbcdeJsonEscape(rawName)}\",\"input\":{}}]}}\n"+
+        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"${ckbAbcdeJsonEscape(failure)}\",\"is_error\":true,\"tool_use_id\":\"wrapped-1\"}]}}\n"+
+        "{\"type\":\"result\",\"subtype\":\"error_max_turns\",\"is_error\":true,\"modelUsage\":{\"GLM-5.2\":{}}}"
+}
