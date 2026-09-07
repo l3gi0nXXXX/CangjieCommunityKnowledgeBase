@@ -158,6 +158,6 @@ public class CangjieHumanEvalCase141151ContractTest {
         @Expect(history[0], true)
         @Expect(history[1], 162)
         @Expect(history[2],
-            "sha256:8304644ab95fe1746f652f4d7a33a4edb1faa3e7a588da724f54fd1b5af9e721")
+            "sha256:0c7bf2172ba37f89c4d91d6f358da839c7a4ba08b02aeae6faed43819a8a557a")
     }
 }

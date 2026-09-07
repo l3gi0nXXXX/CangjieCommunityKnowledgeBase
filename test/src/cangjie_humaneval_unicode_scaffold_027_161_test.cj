@@ -142,6 +142,6 @@ public class CangjieHumanEvalUnicodeScaffold027161Test {
         @Expect(history[0], true)
         @Expect(history[1], 163)
         @Expect(history[2],
-            "sha256:e010046193f09c0bc9c04a5a3d18d6133a2b03df104667df27849fd457b67351")
+            "sha256:d9116a9be8016363675915a48bde48c0b3db0ffd7896a54451d1c54a3497f711")
     }
 }

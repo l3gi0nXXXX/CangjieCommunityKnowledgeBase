@@ -28,6 +28,76 @@ public class CkbCertificationS4ContractTest {
         @Expect(prompt.endsWith("Submit exactly one completion.\n"), true)
     }
 
+    // TPSG-UT: the generic gate derives applicability from the public task and audits every matched asset.
+    @TestCase
+    public func tpsgUtMatchedRuleAndSkillRequireMechanicalAudit(): Unit {
+        let prompt = renderCkbS4CompletionPrompt(s4PromptSalienceAssets("Implement the public function."))
+        @Expect(prompt.contains("This is a source-acceptance gate"), true)
+        @Expect(prompt.contains("From the public task, determine which supplied Rule and Skill Trigger or Applicability conditions are met"), true)
+        @Expect(prompt.contains("treat only those assets as active"), true)
+        @Expect(prompt.contains("For every active Rule and Skill, reread its complete body and procedure"), true)
+        @Expect(prompt.contains("execute every item in its mechanical rejection audit against the proposed source"), true)
+        @Expect(prompt.contains("one by one"), true)
+        @Expect(prompt.contains("Treat every active invariant as mandatory"), true)
+    }
+
+    // TPSG-POS: matched guidance remains visible and the rejection gate follows all frozen assets.
+    @TestCase
+    public func tpsgPosMatchedGuidanceIsAuditedAfterFrozenContext(): Unit {
+        let assets = s4PromptSalienceAssets("Process 中文🙂 input without splitting a Rune.")
+        assets.rules = "Trigger: public text can contain 中文🙂.\nMechanical rejection audit: reject byte-splitting."
+        assets.skill = "Applicability: text boundaries matter.\nInvariant: preserve each Rune."
+        let prompt = renderCkbS4CompletionPrompt(assets)
+        let knowledgeAt = prompt.indexOf("## Frozen knowledge").getOrThrow()
+        let checklistAt = prompt.indexOf("## Pre-submit checklist").getOrThrow()
+        @Expect(prompt.contains(assets.publicTask), true)
+        @Expect(prompt.contains(assets.rules), true)
+        @Expect(prompt.contains(assets.skill), true)
+        @Expect(knowledgeAt < checklistAt, true)
+        @Expect(prompt.contains("rewrite it and repeat all active audits before submission"), true)
+    }
+
+    // TPSG-NEG: a violating implementation cannot be submitted or excused by a simpler substitute.
+    @TestCase
+    public func tpsgNegViolationRequiresRewriteAndForbidsSimplerSubstitution(): Unit {
+        let prompt = renderCkbS4CompletionPrompt(s4PromptSalienceAssets("Implement the public function."))
+        @Expect(prompt.contains("if the source violates any one of them or omits any required step, rewrite it"), true)
+        @Expect(prompt.contains("every required helper, branch, and call-graph edge is present and used as required"), true)
+        @Expect(prompt.contains("no forbidden return or fallback remains"), true)
+        @Expect(prompt.contains("Do not replace a required algorithm or procedure"), true)
+        @Expect(prompt.contains("simpler algorithm, heuristic, shortcut, or fallback"), true)
+        @Expect(prompt.contains("CJ-HUMANEVAL-032"), false)
+        @Expect(prompt.contains("polynomial root"), false)
+    }
+
+    // TPSG-BND: applicability evidence containing long multibyte text is preserved without slicing.
+    @TestCase
+    public func tpsgBndLongChineseEmojiApplicabilityRemainsExact(): Unit {
+        let text = StringBuilder()
+        for (_ in 0..4096) {
+            text.append("触发条件中文🙂")
+        }
+        let assets = s4PromptSalienceAssets(text.toString())
+        assets.rules = "规则触发🙂\n" + text.toString()
+        assets.skill = "技能适用中文🙂\n" + text.toString()
+        let prompt = renderCkbS4CompletionPrompt(assets)
+        @Expect(prompt.contains(assets.publicTask), true)
+        @Expect(prompt.contains(assets.rules), true)
+        @Expect(prompt.contains(assets.skill), true)
+        @Expect(prompt.endsWith("Submit exactly one completion.\n"), true)
+    }
+
+    // TPSG-HIST: completion-only and no-tool execution constraints remain explicit and enforced.
+    @TestCase
+    public func tpsgHistSingleCompletionAndNoToolExecRemainStrict(): Unit {
+        let prompt = renderCkbS4CompletionPrompt(s4PromptSalienceAssets("Implement the public function."))
+        @Expect(prompt.contains("Do not call tools or execute commands"), true)
+        @Expect(prompt.endsWith("Submit exactly one completion.\n"), true)
+        @Expect(ckbS4GenerationProtocolDiagnostic("completion-only-v1", 1, 1, 0), "ok")
+        @Expect(ckbS4GenerationProtocolDiagnostic("completion-only-v1", 2, 1, 0), "single_completion_required")
+        @Expect(ckbS4GenerationProtocolDiagnostic("completion-only-v1", 1, 1, 1), "completion_tool_call_forbidden")
+    }
+
     @TestCase
     public func psBnd01UnicodeEmojiAndLongAssetsRemainExact(): Unit {
         let task = StringBuilder()

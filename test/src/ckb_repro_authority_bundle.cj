@@ -71,9 +71,9 @@ public func ckbHumanEvalAuthorityTrustPolicy(): CkbAuthorityTrustPolicy {
     policy.sourceLockHash =
         "sha256:42af8d986e94d8629407a04c5350da24db574abedd736205cbee914bf68f0454"
     policy.authorityHash =
-        "sha256:17a9220a305bb61604fdf4e782e5aa3d5041a028521e83cbc84c14295d2ac29e"
+        "sha256:69f8edf458d016b9efa3fff6e8dd0cd0e208a9537d3ad7fe0a7794d00cfca822"
     policy.datasetVersion =
-        "cangjie-humaneval-164-sha256:d2f15f2a9832bfc2614eb429606681ca2de6f2f614f447016998f17b7ca733ed"
+        "cangjie-humaneval-164-sha256:23a7ea547efb9d02e2015a3c4351dc8a78af0f615db1b11deadb522179853f70"
     policy
 }
 
