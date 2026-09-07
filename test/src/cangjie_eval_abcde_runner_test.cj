@@ -4,7 +4,7 @@ import std.unittest.*
 import std.unittest.testmacro.*
 import std.collection.*
 import std.env.getVariable
-import std.fs.{Directory, File, Path, exists, canonicalize}
+import std.fs.{Directory, File, OpenMode, Path, exists, canonicalize}
 import std.process.*
 
 @Test
@@ -155,7 +155,7 @@ public class CangjieEvalAbcdeRunnerTest {
     public func r7Neg04UnsafeTranscriptDestroysEvidenceAndRuntimeOriginals():Unit{
         let root="target/r7-transcript-${ckbCoreNowMillis()}";Directory.create(Path(root),recursive:true);let evidence="${root}/attempt.jsonl";let runtime="${root}/runtime.jsonl"
         File.writeTo(Path(evidence),[0xff,0xfe,0x80]);File.writeTo(Path(runtime),[0xff,0xfe,0x80]);let invalid=ckbAbcdeSanitizeTranscriptArtifact(evidence,runtime);@Expect(invalid.ok,false);@Expect(invalid.diagnostic,"invalid_response_encoding");@Expect(String.fromUtf8(File.readFrom(Path(evidence))),"");@Expect(exists(Path(runtime)),false)
-        let large=StringBuilder();for(_ in 0..4200000){large.append("x")};File.writeTo(Path(evidence),large.toString().toArray());File.writeTo(Path(runtime),large.toString().toArray());let oversized=ckbAbcdeSanitizeTranscriptArtifact(evidence,runtime);@Expect(oversized.ok,false);@Expect(oversized.diagnostic,"transcript_too_large");@Expect(File.readFrom(Path(evidence)).size,0);@Expect(exists(Path(runtime)),false)
+        r7WriteRepeatedBytes(evidence, runtime, 16800000);let oversized=ckbAbcdeSanitizeTranscriptArtifact(evidence,runtime);@Expect(oversized.ok,false);@Expect(oversized.diagnostic,"transcript_too_large");@Expect(File.readFrom(Path(evidence)).size,0);@Expect(exists(Path(runtime)),false)
     }
     @TestCase
     public func r7Neg05Exit124TerminalCannotBecomeBusinessSampleOrPassRecompute():Unit{
@@ -797,7 +797,7 @@ public class CangjieEvalAbcdeRunnerTest {
         @Expect(command.contains("DISABLE_INTERLEAVED_THINKING=1"),true)
         @Expect(command.contains("CLAUDE_CODE_EFFORT_LEVEL=low"),true)
         @Expect(command.contains("MAX_THINKING_TOKENS=1024"),true)
-        @Expect(command.contains("CLAUDE_CODE_MAX_OUTPUT_TOKENS=32768"),true)
+        @Expect(command.contains("CLAUDE_CODE_MAX_OUTPUT_TOKENS=65536"),true)
         @Expect(command.contains("CLAUDE_CODE_EXTRA_BODY='{\"metadata\":{},\"thinking\":{\"type\":\"disabled\"}}'"),true)
         @Expect(command.contains("ANTHROPIC_MAX_RETRIES=0 CLAUDE_CODE_MAX_RETRIES=0"),true)
         @Expect(ckbStudentCompletionCommandHash("GLM-5.2")!=
@@ -1387,11 +1387,10 @@ public class CangjieEvalAbcdeRunnerTest {
         @Expect(ckbAbcdeTaskKnowledgeEvidenceFromUtf8ForTest(CkbAbcdeGroups.C, [UInt8(0xff)], context.toArray()).diagnostic, "invalid_response_encoding")
         let unicodeContext = context.replace("Reverse String", "反转字符串🙂")
         @Expect(ckbAbcdeTaskKnowledgeEvidenceForTest(CkbAbcdeGroups.C, case145Transcript(unicodeContext, "call-中文🙂", "h342434"), unicodeContext).valid, true)
-        // One CJK rune is three UTF-8 bytes. This is the smallest whole-rune payload above 8 MiB,
-        // so the boundary stays Unicode-realistic while exercising the bounded transcript gate.
-        let hugeBuilder = StringBuilder(); for (_ in 0..2796203) { hugeBuilder.append("界") }
-        let hugeTranscript = hugeBuilder.toString()
-        @Expect(hugeTranscript.size > 8388608, true)
+        // Construct the boundary value from one byte array to stay within the
+        // package's fixed 64 MiB test heap; Unicode behavior is covered above.
+        let hugeTranscript = String.fromUtf8(Array<UInt8>(16777217, repeat: UInt8(0x78)))
+        @Expect(hugeTranscript.size > 16777216, true)
         @Expect(ckbAbcdeTaskKnowledgeEvidenceForTest(CkbAbcdeGroups.C, hugeTranscript, context).diagnostic, "transcript_too_large")
         let secret = case145Transcript(context, "call-145", "token=secret")
         let secretResult = ckbAbcdeTaskKnowledgeEvidenceForTest(CkbAbcdeGroups.C, secret, context)
@@ -1525,6 +1524,22 @@ public class CangjieEvalAbcdeRunnerTest {
         let receipt = rbmcpReceipt(context, "h342434", "knowledge-v1")
         let evidence = ckbAbcdeTaskKnowledgeEvidenceForTest(CkbAbcdeGroups.C, rbmcpTranscript("{}", receipt, "call-v3"), context)
         @Expect(evidence.valid, true); @Expect(evidence.diagnostic, "ok"); @Expect(evidence.evidenceHash, "h342434")
+    }
+}
+
+private func r7WriteRepeatedBytes(first: String, second: String, size: Int64): Unit {
+    let chunk = Array<UInt8>(65536, repeat: UInt8(0x78))
+    try (firstFile = File(Path(first), OpenMode.Write), secondFile = File(Path(second), OpenMode.Write)) {
+        var remaining = size
+        while (remaining > 0) {
+            let count = if (remaining < chunk.size) { remaining } else { chunk.size }
+            if (count == chunk.size) {
+                firstFile.write(chunk); secondFile.write(chunk)
+            } else {
+                let tail = chunk[0..count].clone(); firstFile.write(tail); secondFile.write(tail)
+            }
+            remaining -= count
+        }
     }
 }
 
