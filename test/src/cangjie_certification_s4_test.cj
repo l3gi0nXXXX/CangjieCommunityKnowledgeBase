@@ -33,12 +33,12 @@ public class CkbCertificationS4ContractTest {
     public func tpsgUtMatchedRuleAndSkillRequireMechanicalAudit(): Unit {
         let prompt = renderCkbS4CompletionPrompt(s4PromptSalienceAssets("Implement the public function."))
         @Expect(prompt.contains("This is a source-acceptance gate"), true)
-        @Expect(prompt.contains("From the public task, determine which supplied Rule and Skill Trigger or Applicability conditions are met"), true)
-        @Expect(prompt.contains("treat only those assets as active"), true)
-        @Expect(prompt.contains("For every active Rule and Skill, reread its complete body and procedure"), true)
-        @Expect(prompt.contains("execute every item in its mechanical rejection audit against the proposed source"), true)
-        @Expect(prompt.contains("one by one"), true)
-        @Expect(prompt.contains("Treat every active invariant as mandatory"), true)
+        @Expect(prompt.contains("identify the supplied Rules and Skills whose Trigger or Applicability conditions are met"), true)
+        @Expect(prompt.contains("only those assets are active"), true)
+        @Expect(prompt.contains("Apply the complete procedure of every active asset"), true)
+        @Expect(prompt.contains("Perform one bounded final compliance pass"), true)
+        @Expect(prompt.contains("each required helper, branch, call-graph edge, and invariant is present and used"), true)
+        @Expect(prompt.contains("repeat all active audits"), false)
     }
 
     // TPSG-POS: matched guidance remains visible and the rejection gate follows all frozen assets.
@@ -54,15 +54,15 @@ public class CkbCertificationS4ContractTest {
         @Expect(prompt.contains(assets.rules), true)
         @Expect(prompt.contains(assets.skill), true)
         @Expect(knowledgeAt < checklistAt, true)
-        @Expect(prompt.contains("rewrite it and repeat all active audits before submission"), true)
+        @Expect(prompt.contains("A source that fails any active item is invalid and must be fixed before the final response"), true)
     }
 
     // TPSG-NEG: a violating implementation cannot be submitted or excused by a simpler substitute.
     @TestCase
     public func tpsgNegViolationRequiresRewriteAndForbidsSimplerSubstitution(): Unit {
         let prompt = renderCkbS4CompletionPrompt(s4PromptSalienceAssets("Implement the public function."))
-        @Expect(prompt.contains("if the source violates any one of them or omits any required step, rewrite it"), true)
-        @Expect(prompt.contains("every required helper, branch, and call-graph edge is present and used as required"), true)
+        @Expect(prompt.contains("A source that fails any active item is invalid"), true)
+        @Expect(prompt.contains("each required helper, branch, call-graph edge, and invariant is present and used"), true)
         @Expect(prompt.contains("no forbidden return or fallback remains"), true)
         @Expect(prompt.contains("Do not replace a required algorithm or procedure"), true)
         @Expect(prompt.contains("simpler algorithm, heuristic, shortcut, or fallback"), true)
