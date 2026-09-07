@@ -793,6 +793,7 @@ public class CangjieEvalAbcdeRunnerTest {
         @Expect(command.contains("--dangerously-skip-permissions"),true)
         @Expect(command.split("--dangerously-skip-permissions").size,2)
         @Expect(command.contains("CLAUDE_CODE_DISABLE_THINKING=1"),true)
+        @Expect(command.contains("CLAUDE_CODE_EXTRA_BODY='{\"metadata\":{},\"thinking\":{\"type\":\"disabled\"}}'"),true)
         @Expect(command.contains("ANTHROPIC_MAX_RETRIES=0 CLAUDE_CODE_MAX_RETRIES=0"),true)
         @Expect(ckbStudentCompletionCommandHash("GLM-5.2")!=
             "sha256:687d390ab533376632badfff53ac47a3d138afcab763cc9f58567a9aa7e95c18",true)
