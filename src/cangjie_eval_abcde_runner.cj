@@ -11,8 +11,9 @@ import stdx.crypto.digest.SHA256
 import stdx.encoding.base64.*
 import stdx.encoding.json.*
 
-// Real Case145 is about 1.51 MiB and Case078 is about 0.21 MiB; 4 MiB leaves replay headroom while bounding untrusted JSONL.
-private let CKB_ABCDE_MAX_MODEL_TRANSCRIPT_BYTES: Int64 = 4194304
+// Bounded 8192-token structured-output runs can exceed 4 MiB because the provider emits
+// one JSON event per thinking token; 8 MiB preserves those audits while remaining bounded.
+private let CKB_ABCDE_MAX_MODEL_TRANSCRIPT_BYTES: Int64 = 8388608
 
 public class CkbAbcdeGroups {
     public static let A: String = "A-no-ckb"
