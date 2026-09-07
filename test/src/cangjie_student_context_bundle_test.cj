@@ -12,6 +12,62 @@ import stdx.encoding.json.*
 
 @Test
 public class CangjieStudentContextBundleTest {
+    // SCSEL-UT-01 / SCSEL-POS-01 / SCSEL-NEG-01
+    @TestCase
+    public func studentContextProjectionSelectsOnlyMostRelevantRuleAndSkill(): Unit {
+        let rules=ArrayList<CkbStudentRuleCandidate>()
+        rules.add(s3ProjectionRule("numeric-root", "Finite numeric polynomial root",
+            "Use for polynomial root refinement.", "Finite polynomial roots and residuals."))
+        rules.add(s3ProjectionRule("structured-output", "Structured output invocation",
+            "Use when a provider requires a JSON schema.", "Provider output protocol."))
+        let skills=ArrayList<CkbStudentSkillCandidate>()
+        skills.add(s3ProjectionSkill("numeric-root", "Finite numeric polynomial root",
+            "Odd-degree polynomial root refinement and normalized residual certification."))
+        skills.add(s3ProjectionSkill("text-runes", "Unicode Rune text audit",
+            "Unicode string reversal and character counting."))
+        let ruleBundle=compileStudentRulesBundle("projection-rules-v1",rules)
+        let skillBundle=compileStudentSkillBundle("projection-skills-v1",skills)
+        let tags=ArrayList<String>();tags.add("ArrayList");tags.add("numeric")
+        let first=selectStudentVisibleContextProjection(ruleBundle.json,skillBundle.json,
+            "Find a zero of an odd-degree polynomial.",
+            "public func find_zero(xs: ArrayList<Int64>): Float64",tags)
+        let replay=selectStudentVisibleContextProjection(ruleBundle.json,skillBundle.json,
+            "Find a zero of an odd-degree polynomial.",
+            "public func find_zero(xs: ArrayList<Int64>): Float64",tags)
+        @Expect(first.ok,true);@Expect(first.ruleId,"numeric-root");@Expect(first.skillId,"numeric-root")
+        @Expect(first.rulesMarkdown.contains("Finite numeric polynomial root"),true)
+        @Expect(first.rulesMarkdown.contains("Structured output invocation"),false)
+        @Expect(first.skillsMarkdown.contains("Odd-degree polynomial root refinement"),true)
+        @Expect(first.skillsMarkdown.contains("Unicode string reversal"),false)
+        @Expect(first.rulesMarkdown,replay.rulesMarkdown);@Expect(first.skillsMarkdown,replay.skillsMarkdown)
+    }
+
+    // SCSEL-BND-01 / SCSEL-HIST-01
+    @TestCase
+    public func studentContextProjectionIsUtf8SafeAndFailsClosedOnMalformedBundles(): Unit {
+        let rules=ArrayList<CkbStudentRuleCandidate>();rules.add(s3ProjectionRule("unicode-boundary",
+            "Unicode 边界🙂", "处理 Unicode 边界🙂 时启用。", "中文与 emoji 完整 Rune 边界。"))
+        let skills=ArrayList<CkbStudentSkillCandidate>();skills.add(s3ProjectionSkill("unicode-boundary",
+            "Unicode 边界🙂", "处理中文与 emoji 的完整 Rune 边界。"))
+        let ruleBundle=compileStudentRulesBundle("projection-rules-unicode",rules)
+        let skillBundle=compileStudentSkillBundle("projection-skills-unicode",skills)
+        let tags=ArrayList<String>();tags.add("Unicode 边界🙂")
+        var longTask="请处理中文与 emoji，保持 Unicode 边界🙂。";for(_ in 0..4096){longTask+="很长输入"}
+        let selected=selectStudentVisibleContextProjection(ruleBundle.json,skillBundle.json,longTask,
+            "public func solve(value: String): String",tags)
+        @Expect(selected.ok,true);@Expect(selected.ruleId,"unicode-boundary")
+        @Expect(selected.skillId,"unicode-boundary");@Expect(selected.rulesMarkdown.contains("中文与 emoji"),true)
+        @Expect(selectStudentVisibleContextProjection("{",skillBundle.json,"task","signature",tags).diagnostic,
+            "student_rule_projection_invalid")
+        @Expect(selectStudentVisibleContextProjection(ruleBundle.json,"{","task","signature",tags).diagnostic,
+            "student_skill_projection_invalid")
+        let noneTags=ArrayList<String>()
+        let none=selectStudentVisibleContextProjection(ruleBundle.json,skillBundle.json,
+            "Compute matrix determinant.","public func determinant(): Int64",noneTags)
+        @Expect(none.ok,true);@Expect(none.ruleId,"");@Expect(none.skillId,"")
+        @Expect(none.rulesMarkdown.contains("No task-specific Rule matched"),true)
+    }
+
     // S3-UT
     @TestCase
     public func studentRulesRoundTripFreezeAndPublish(): Unit {
@@ -1225,6 +1281,12 @@ private func s3Rule(id: String, priority: Int64, body: String): CkbStudentRuleCa
     rule
 }
 
+private func s3ProjectionRule(id:String,title:String,trigger:String,scope:String):CkbStudentRuleCandidate {
+    let rule=s3Rule(id,100,"Apply the complete ${title} procedure.")
+    rule.title=title;rule.trigger=trigger;rule.scope=scope
+    rule.canonicalHash=ckbStudentRuleCandidateCanonicalHash(rule);rule
+}
+
 private func s3Skill(id: String, procedure: String): CkbStudentSkillCandidate {
     let skill = CkbStudentSkillCandidate()
     skill.verified = true; skill.diagnostic = "ok"; skill.id = id; skill.version = "1.0.0"
@@ -1241,6 +1303,19 @@ private func s3Skill(id: String, procedure: String): CkbStudentSkillCandidate {
         "Applicability: ${skill.applicability}\n\n${skill.procedure}\n"
     skill.skillContentHash = benchmarkGapSha256(skill.skillContent)
     skill
+}
+
+private func s3ProjectionSkill(id:String,title:String,applicability:String):CkbStudentSkillCandidate {
+    let skill=s3Skill(id,"Apply the complete ${title} procedure.")
+    skill.title=title;skill.applicability=applicability
+    let identity=s3Part(skill.id)+s3Part(skill.version)+s3Part(skill.title)+s3Part(skill.procedure)+
+        s3Part(skill.sourceCategory)+s3Part(skill.applicability)+s3Part(skill.lineage)+s3Part(skill.testEvidenceHash)
+    skill.candidateContentHash=benchmarkGapSha256(identity)
+    skill.skillContent="---\nname: ${skill.id}\nversion: ${skill.version}\n"+
+        "source: ${skill.sourceCategory}\nlineage: ${skill.lineage}\n"+
+        "content-hash: ${skill.candidateContentHash}\n---\n\n# ${skill.title}\n\n"+
+        "Applicability: ${skill.applicability}\n\n${skill.procedure}\n"
+    skill.skillContentHash=benchmarkGapSha256(skill.skillContent);skill
 }
 
 private func s3Part(value: String): String {

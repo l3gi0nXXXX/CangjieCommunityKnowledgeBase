@@ -21,6 +21,11 @@ public class CkbStudentContextBundle {
     public var json="";public var rulesJson="";public var skillsJson="";public var knowledgeReferenceJson=""
     public var agentsMarkdown="";public var skillsPrompt="";public var combinationAuditJson="";public init(){}
 }
+public class CkbStudentContextProjection {
+    public var ok=false;public var diagnostic="student_context_projection_invalid"
+    public var ruleId="";public var skillId="";public var ruleScore:Int64=0;public var skillScore:Int64=0
+    public var rulesMarkdown="";public var skillsMarkdown="";public init(){}
+}
 private class CkbContextParsedLanes {
     let rules=ArrayList<CkbStudentRuleCandidate>()
     let skills=ArrayList<CkbStudentSkillCandidate>()
@@ -83,6 +88,41 @@ private func compileStudentContextBundleV1ReadOnly(version:String,candidate:CkbT
 }
 public func renderStudentVisibleSkillPrompt(skillsJson:String):String {try{let o=JsonValue.fromStr(skillsJson.trimAscii()).asObject();var out="";for(v in o.get("skills").getOrThrow().asArray().getItems()){out+=ckbContextString(v.asObject(),"content")};out}catch(_:Exception){""}}
 public func renderStudentVisibleContextProjection(rules:String,skills:String,knowledge:String):String {"${rules}\n${skills}\n${knowledge}"}
+public func selectStudentVisibleContextProjection(rulesJson:String,skillsJson:String,publicTask:String,
+    signature:String,expectedKnowledgeTags:ArrayList<String>):CkbStudentContextProjection {
+    let out=CkbStudentContextProjection();let rules=ckbContextParseStudentRules(rulesJson)
+    if(rules[1]!="ok"){out.diagnostic="student_rule_projection_invalid";return out}
+    let skills=ckbContextParseStudentSkills(skillsJson)
+    if(skills[1]!="ok"){out.diagnostic="student_skill_projection_invalid";return out}
+    var query=publicTask+"\n"+signature;for(tag in expectedKnowledgeTags){query+="\n"+tag}
+    var selectedRule:Option<CkbStudentRuleCandidate>=None;var ruleScore:Int64=0
+    for(rule in rules[0]){
+        let score=ckbContextProjectionScore(query,rule.title+"\n"+rule.trigger+"\n"+rule.scope)
+        if(score>ruleScore||(score==ruleScore&&score>0&&match(selectedRule){case Some(old)=>rule.ruleId.compare(old.ruleId)==Ordering.LT;case None=>true})){
+            selectedRule=Some<CkbStudentRuleCandidate>(rule);ruleScore=score
+        }
+    }
+    var selectedSkill:Option<CkbStudentSkillCandidate>=None;var skillScore:Int64=0
+    for(skill in skills[0]){
+        let score=ckbContextProjectionScore(query,skill.title+"\n"+skill.applicability)
+        if(score>skillScore||(score==skillScore&&score>0&&match(selectedSkill){case Some(old)=>skill.id.compare(old.id)==Ordering.LT;case None=>true})){
+            selectedSkill=Some<CkbStudentSkillCandidate>(skill);skillScore=score
+        }
+    }
+    match(selectedRule){case Some(rule)=>out.ruleId=rule.ruleId;out.rulesMarkdown="# Selected Student Rule\n\nSelection: public-task lexical relevance; asset=${rule.ruleId}; score=${ruleScore}.\n"+rule.agentsMarkdown;case None=>out.rulesMarkdown="# Selected Student Rule\n\nNo task-specific Rule matched the public task.\n"}
+    match(selectedSkill){case Some(skill)=>out.skillId=skill.id;out.skillsMarkdown="# Selected Student Skill\n\nSelection: public-task lexical relevance; asset=${skill.id}; score=${skillScore}.\n\n"+skill.skillContent;case None=>out.skillsMarkdown="# Selected Student Skill\n\nNo task-specific Skill matched the public task.\n"}
+    out.ruleScore=ruleScore;out.skillScore=skillScore;out.ok=true;out.diagnostic="ok";out
+}
+private func ckbContextProjectionScore(query:String,candidate:String):Int64 {
+    let queryTokens=ckbContextProjectionTokens(query);let candidateTokens=ckbContextProjectionTokens(candidate)
+    var score:Int64=0;for(token in queryTokens){if(candidateTokens.contains(token)){score+=token.toRuneArray().size}}
+    score
+}
+private func ckbContextProjectionTokens(raw:String):HashSet<String> {
+    var normalized=raw.toAsciiLower();for(delimiter in ["\n","\r","\t","(",")","[","]","{","}",",",";",":","`","'","\"","|","/","\\","=",".","_","-"]){normalized=normalized.replace(delimiter," ")}
+    let ignored=HashSet<String>(["this","that","with","from","into","only","when","where","whose","which","while","every","using","used","uses","task","source","public","function","implement","implementation","cangjie","student","rule","skill","apply","review","returns","return","according","unchanged","model","facing","line","prompt","translation"])
+    let out=HashSet<String>();for(part in normalized.split(" ")){let token=part.trimAscii();if(token.toRuneArray().size>=4&&!ignored.contains(token)){out.add(token)}};out
+}
 private func mergeStudentContextCandidateSetV1ReadOnly(base:CkbStudentContextBundle,candidate:CkbTeacherContextCandidateSetV1ReadOnly):String {if(candidate.baseCompositeHash=="none"){if(base.ok){"candidate_base_composite_mismatch"}else{"ok"}}else if(!base.ok||candidate.baseCompositeHash!=base.compositeHash){"candidate_base_composite_mismatch"}else{"ok"}}
 private func publishStudentContextBundle(allowedRoot:String,output:String,bundle:CkbStudentContextBundle):String {
     if(ckbContextAllowedPath(allowedRoot,output)!="ok"){return "artifact_path_outside_allowed_root"}

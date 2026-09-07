@@ -2,7 +2,7 @@
   "schemaVersion": "ckb-run-critical-files-v1",
   "files": [
     {"path":"src/main.cj","status":"present","sha256":"sha256:9ee0718a1c7adce101c2c63d8f011c2f8368f29cb6bd8b6e4d60ff4c2111160c"},
-    {"path":"src/cangjie_eval_abcde_runner.cj","status":"present","sha256":"sha256:f2d2469b6cfb868822560ca6bd299af324420f17a53b0e6c03ccf464262ea857"},
+    {"path":"src/cangjie_eval_abcde_runner.cj","status":"present","sha256":"sha256:88d6101866eedffdf72f2fc9edafb425a56dd6be6d409bd3f84fba46a9871977"},
     {"path":"src/cangjie_strict_certification.cj","status":"present","sha256":"sha256:4dc016703b9506f7cedb68561128ed01ec77a0cc99180e79218bb96d645ede9c"},
     {"path":"src/cangjie_eval_knowledge_audit.cj","status":"present","sha256":"sha256:de1ed91483fdda2eade6939208098d6e89f28af4d0eac0527812748f3ad20e73"},
     {"path":"src/cangjie_certification_control_cli.cj","status":"present","sha256":"sha256:db871365e0c1d5388ddc3ab94b36fae65f173fa535d686dcb6339cd8be068e62"},
@@ -14,7 +14,7 @@
     {"path":"src/cangjie_humaneval_plus_authority.cj","status":"present","sha256":"sha256:e60a7ed33b26beaadbfc02c4640fca4344610a97414e558c70fbceb14d1fb3f7"},
     {"path":"src/cangjie_humaneval_strict_score.cj","status":"present","sha256":"sha256:3690b6dd545ed66840eb61ba15ed916bd0fc0a893efd7ccca2c34717291c2bb9"},
     {"path":"src/cangjie_student_agents_rules.cj","status":"present","sha256":"sha256:e5866ca8fc25436543a57fd35be95a6b4397ab1dd0b9929a76c16386241bd551"},
-    {"path":"src/cangjie_student_context_bundle.cj","status":"present","sha256":"sha256:f80563b45e16e303cb0f2e8c2c33093713ea7369ce6408cf869141981004a191"},
+    {"path":"src/cangjie_student_context_bundle.cj","status":"present","sha256":"sha256:794909180dbc5d3140ab65535976902c352dc80979e334a7d6e8b160b8354990"},
     {"path":"src/cangjie_student_skill_gate.cj","status":"present","sha256":"sha256:df4d7194996433cb0844e129b18709ccedad8ccc0d93dd14d6e727aa4c5be2a6"},
     {"path":"src/cangjie_teacher_context_candidate_v2.cj","status":"present","sha256":"sha256:2692e537ab1738570581f08b6c1e01bb39d4934dc91a3cd7a8bff22512087a27"},
     {"path":"src/cangjie_first_initialization.cj","status":"present","sha256":"sha256:12090d66f4098539635984fd980a45c860f03281362b3fdfb314a68eb48d711d"},
