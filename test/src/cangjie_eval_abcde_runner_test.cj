@@ -793,6 +793,10 @@ public class CangjieEvalAbcdeRunnerTest {
         @Expect(command.contains("--dangerously-skip-permissions"),true)
         @Expect(command.split("--dangerously-skip-permissions").size,2)
         @Expect(command.contains("CLAUDE_CODE_DISABLE_THINKING=1"),true)
+        @Expect(command.contains("CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING=1"),true)
+        @Expect(command.contains("DISABLE_INTERLEAVED_THINKING=1"),true)
+        @Expect(command.contains("CLAUDE_CODE_EFFORT_LEVEL=low"),true)
+        @Expect(command.contains("MAX_THINKING_TOKENS=8192"),true)
         @Expect(command.contains("CLAUDE_CODE_EXTRA_BODY='{\"metadata\":{},\"thinking\":{\"type\":\"disabled\"}}'"),true)
         @Expect(command.contains("ANTHROPIC_MAX_RETRIES=0 CLAUDE_CODE_MAX_RETRIES=0"),true)
         @Expect(ckbStudentCompletionCommandHash("GLM-5.2")!=
