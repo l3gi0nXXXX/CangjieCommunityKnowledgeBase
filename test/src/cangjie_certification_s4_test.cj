@@ -53,8 +53,11 @@ public class CkbCertificationS4ContractTest {
         @Expect(prompt.contains("begin directly with the required `public func ` declaration"), true)
         @Expect(prompt.contains("begin with `package ` as a complete source"), true)
         @Expect(prompt.contains("do not place imports or top-level helper declarations before it"), true)
-        @Expect(prompt.contains("multiline source text with real line breaks"), true)
-        @Expect(prompt.contains("do not type literal backslash-n sequences as source line separators"), true)
+        @Expect(prompt.contains("Emit one compact raw JSON object and nothing else"), true)
+        @Expect(prompt.contains("no reasoning, prose, Markdown, or code fence"), true)
+        @Expect(prompt.contains("Encode source line breaks inside the JSON string as `\\n`"), true)
+        @Expect(prompt.contains("raw line breaks inside a JSON string are invalid"), true)
+        @Expect(prompt.contains("StructuredOutput carrier"), false)
         @Expect(prompt.endsWith("Submit exactly one completion.\n"), true)
     }
 
