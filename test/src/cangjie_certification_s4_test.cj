@@ -23,6 +23,8 @@ public class CkbCertificationS4ContractTest {
         @Expect(knowledgeAt < checklistAt, true)
         @Expect(prompt.contains("scan every declared identifier against Cangjie reserved keywords"), true)
         @Expect(prompt.contains("rename or consistently escape any conflict"), true)
+        @Expect(prompt.contains("`prop` is a Cangjie reserved keyword"), true)
+        @Expect(prompt.contains("must not be used as a bare identifier"), true)
         @Expect(prompt.contains("verify the receiver type, member name, parameter types, and return type"), true)
         @Expect(prompt.contains("do not invent convenience members"), true)
         @Expect(prompt.contains("begin directly with the required `public func ` declaration"), true)
