@@ -25,6 +25,9 @@ public class CkbCertificationS4ContractTest {
         @Expect(prompt.contains("rename or consistently escape any conflict"), true)
         @Expect(prompt.contains("verify the receiver type, member name, parameter types, and return type"), true)
         @Expect(prompt.contains("do not invent convenience members"), true)
+        @Expect(prompt.contains("begin directly with the required `public func ` declaration"), true)
+        @Expect(prompt.contains("begin with `package ` as a complete source"), true)
+        @Expect(prompt.contains("do not place imports or top-level helper declarations before it"), true)
         @Expect(prompt.endsWith("Submit exactly one completion.\n"), true)
     }
 

@@ -121,6 +121,10 @@ public class CangjieEvalAbcdeRunnerCompletionTest {
         @Expect(ckbAbcdeBindCompletionToScaffold(
             "package p\npublic func answer(): Int64 { 0 }\n", "main() {}").diagnostic,
             "completion_boundary_invalid")
+        @Expect(ckbAbcdeBindCompletionToScaffold(
+            "package p\npublic func answer(): Int64 { 0 }\n",
+            "import std.collection.*\npublic func answer(): Int64 { 42 }").diagnostic,
+            "completion_boundary_invalid")
         let full = "package p\npublic func answer(): Int64 { 42 }\n"
         let legacy = ckbAbcdeBindCompletionToScaffold("ignored", full)
         @Expect(legacy.ok, true)
