@@ -269,7 +269,7 @@ public class CkbCertificationS4ContractTest {
         @Expect(fake.callCount,1)
         let transcript = s4CompletionTranscript();
         let probe = ckbAbcdeRunCompletionCapabilityProbe(
-            "claude --bare --tools '' --disable-slash-commands --setting-sources '' --strict-mcp-config --max-turns 1 --json-schema",
+            "claude --bare --tools '' --disable-slash-commands --setting-sources '' --strict-mcp-config --max-turns 1",
             transcript.toArray(), "provider_default_not_client_exposed");
         @Expect(probe.ok,true)
         @Expect(ckbS4GenerationProtocolDiagnostic("completion-only-v1",1,1,0),"ok")

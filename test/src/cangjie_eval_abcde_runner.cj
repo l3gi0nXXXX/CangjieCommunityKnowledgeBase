@@ -11,8 +11,8 @@ import stdx.crypto.digest.SHA256
 import stdx.encoding.base64.*
 import stdx.encoding.json.*
 
-// Long structured-output runs emit one JSON event per thinking token. The command permits
-// two bounded turns, so 32 MiB preserves both turns and the final carrier while remaining bounded.
+// Long provider runs can emit large stream-json transcripts. Keep a bounded 32 MiB archive
+// so the single business sample and its final carrier remain auditable.
 private let CKB_ABCDE_MAX_MODEL_TRANSCRIPT_BYTES: Int64 = 33554432
 
 public class CkbAbcdeGroups {
@@ -572,10 +572,9 @@ private class CkbAbcdeNativeStructuredResult {
     public init() {}
 }
 
-// Claude Code implements --json-schema with its built-in StructuredOutput carrier.
-// In stream-json mode the carrier and its acknowledgement are durable stdout events
-// even when the buffered SDK result frame is not emitted. Accept only that exact,
-// model-bound pair; ordinary tools and debug/telemetry text remain forbidden.
+// Historical --json-schema runs used Claude Code's built-in StructuredOutput carrier.
+// Retain strict parsing for frozen evidence from that path; new certification runs use
+// the separately validated single-turn terminal text result below.
 private func ckbAbcdeNativeStructuredResult(events: ArrayList<JsonObject>): CkbAbcdeNativeStructuredResult {
     let result = CkbAbcdeNativeStructuredResult()
     var initCount: Int64 = 0
