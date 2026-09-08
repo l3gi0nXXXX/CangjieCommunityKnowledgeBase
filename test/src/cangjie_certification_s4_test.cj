@@ -28,6 +28,8 @@ public class CkbCertificationS4ContractTest {
         @Expect(prompt.contains("begin directly with the required `public func ` declaration"), true)
         @Expect(prompt.contains("begin with `package ` as a complete source"), true)
         @Expect(prompt.contains("do not place imports or top-level helper declarations before it"), true)
+        @Expect(prompt.contains("multiline source text with real line breaks"), true)
+        @Expect(prompt.contains("do not type literal backslash-n sequences as source line separators"), true)
         @Expect(prompt.endsWith("Submit exactly one completion.\n"), true)
     }
 
