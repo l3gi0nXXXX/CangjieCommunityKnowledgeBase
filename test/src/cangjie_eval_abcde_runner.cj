@@ -11,9 +11,9 @@ import stdx.crypto.digest.SHA256
 import stdx.encoding.base64.*
 import stdx.encoding.json.*
 
-// Long structured-output runs emit one JSON event per thinking token; 16 MiB preserves
-// a bounded 65536-token audit plus the final structured carrier while remaining bounded.
-private let CKB_ABCDE_MAX_MODEL_TRANSCRIPT_BYTES: Int64 = 16777216
+// Long structured-output runs emit one JSON event per thinking token. The command permits
+// two bounded turns, so 32 MiB preserves both turns and the final carrier while remaining bounded.
+private let CKB_ABCDE_MAX_MODEL_TRANSCRIPT_BYTES: Int64 = 33554432
 
 public class CkbAbcdeGroups {
     public static let A: String = "A-no-ckb"

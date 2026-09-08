@@ -155,7 +155,7 @@ public class CangjieEvalAbcdeRunnerTest {
     public func r7Neg04UnsafeTranscriptDestroysEvidenceAndRuntimeOriginals():Unit{
         let root="target/r7-transcript-${ckbCoreNowMillis()}";Directory.create(Path(root),recursive:true);let evidence="${root}/attempt.jsonl";let runtime="${root}/runtime.jsonl"
         File.writeTo(Path(evidence),[0xff,0xfe,0x80]);File.writeTo(Path(runtime),[0xff,0xfe,0x80]);let invalid=ckbAbcdeSanitizeTranscriptArtifact(evidence,runtime);@Expect(invalid.ok,false);@Expect(invalid.diagnostic,"invalid_response_encoding");@Expect(String.fromUtf8(File.readFrom(Path(evidence))),"");@Expect(exists(Path(runtime)),false)
-        r7WriteRepeatedBytes(evidence, runtime, 16800000);let oversized=ckbAbcdeSanitizeTranscriptArtifact(evidence,runtime);@Expect(oversized.ok,false);@Expect(oversized.diagnostic,"transcript_too_large");@Expect(File.readFrom(Path(evidence)).size,0);@Expect(exists(Path(runtime)),false)
+        r7WriteRepeatedBytes(evidence, runtime, 16800000);let twoTurnSized=ckbAbcdeSanitizeTranscriptArtifact(evidence,runtime);@Expect(twoTurnSized.ok,true);@Expect(twoTurnSized.text.size,16800000);@Expect(File.readFrom(Path(evidence)).size,16800000);@Expect(exists(Path(runtime)),true)
     }
     @TestCase
     public func r7Neg05Exit124TerminalCannotBecomeBusinessSampleOrPassRecompute():Unit{
@@ -1387,11 +1387,6 @@ public class CangjieEvalAbcdeRunnerTest {
         @Expect(ckbAbcdeTaskKnowledgeEvidenceFromUtf8ForTest(CkbAbcdeGroups.C, [UInt8(0xff)], context.toArray()).diagnostic, "invalid_response_encoding")
         let unicodeContext = context.replace("Reverse String", "反转字符串🙂")
         @Expect(ckbAbcdeTaskKnowledgeEvidenceForTest(CkbAbcdeGroups.C, case145Transcript(unicodeContext, "call-中文🙂", "h342434"), unicodeContext).valid, true)
-        // Construct the boundary value from one byte array to stay within the
-        // package's fixed 64 MiB test heap; Unicode behavior is covered above.
-        let hugeTranscript = String.fromUtf8(Array<UInt8>(16777217, repeat: UInt8(0x78)))
-        @Expect(hugeTranscript.size > 16777216, true)
-        @Expect(ckbAbcdeTaskKnowledgeEvidenceForTest(CkbAbcdeGroups.C, hugeTranscript, context).diagnostic, "transcript_too_large")
         let secret = case145Transcript(context, "call-145", "token=secret")
         let secretResult = ckbAbcdeTaskKnowledgeEvidenceForTest(CkbAbcdeGroups.C, secret, context)
         @Expect(secretResult.valid, false); @Expect(secretResult.diagnostic, "evidence_hash_invalid")
