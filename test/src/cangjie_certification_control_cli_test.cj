@@ -15,7 +15,7 @@ public class CangjieCertificationControlCliTest {
     public func r6StudentValidationIdentityAndCompletionControlAreCanonical(): Unit {
         let model="GLM-5.2";let claude="claude-code-1.0";let transport=CkbAbcdeGroups.D
         @Expect(ckbStudentCompletionCommandHash(model),
-            "sha256:1eb8ffad90d63a561feb9ebee0824067169fbbec7b3d6b9247dd750cb4caf919")
+            "sha256:bdc79eb008b91b805475cf28cda90445f879dbf00d28e61cbfa040ef674a8a93")
         let schemaHash=benchmarkGapSha256(ckbAbcdeCompletionOutputSchema());let samplingHash=benchmarkGapSha256("sampling🙂\n")
         let runtimeConfigHash=benchmarkGapSha256("runtime config 中文\n");let capabilityHash=benchmarkGapSha256("capability🙂\n")
         let control="{\"schemaVersion\":\"ckb-student-completion-control-v1\",\"certificationTransport\":\"${transport}\",\"generationProtocol\":\"completion-only-v1\",\"samplesPerCase\":1,\"outputSchemaHash\":\"${schemaHash}\",\"samplingCapabilityHash\":\"${samplingHash}\",\"effectivePromptByteBudget\":188416,\"transportRetryBudget\":2,\"modelTimeoutSeconds\":30,\"runtimeConfigHash\":\"${runtimeConfigHash}\",\"completionCommandHash\":\"${ckbStudentCompletionCommandHash(model)}\"}\n"
