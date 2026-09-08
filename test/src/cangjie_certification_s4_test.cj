@@ -25,6 +25,7 @@ public class CkbCertificationS4ContractTest {
         @Expect(prompt.contains("rename or consistently escape any conflict"), true)
         @Expect(prompt.contains("`prop` is a Cangjie reserved keyword"), true)
         @Expect(prompt.contains("must not be used as a bare identifier"), true)
+        @Expect(prompt.contains("do not write an explicit plus sign such as `1.7e+308`"), true)
         @Expect(prompt.contains("audit every scalar return"), true)
         @Expect(prompt.contains("verified finite linear result, or a freshly certified candidate"), true)
         @Expect(prompt.contains("no-bracket/no-candidate fallbacks"), true)
