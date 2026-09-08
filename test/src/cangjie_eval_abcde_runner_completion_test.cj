@@ -215,8 +215,8 @@ public class CangjieEvalAbcdeRunnerCompletionTest {
         @Expect(ckbAbcdeExtractSingleCompletion(oversized).diagnostic,"solution_too_large")
         let valid=StringBuilder();for(_ in 0..262144){valid.append("x")}
         @Expect(ckbAbcdeExtractSingleCompletion(p3Terminal(valid.toString()).toArray()).ok,true)
-        let transcript=StringBuilder();for(_ in 0..4194305){transcript.append("x")}
-        @Expect(ckbAbcdeExtractSingleCompletion(transcript.toString().toArray()).diagnostic,"transcript_too_large")
+        @Expect(ckbAbcdeTranscriptTooLargeForTest(33554432),false)
+        @Expect(ckbAbcdeTranscriptTooLargeForTest(33554433),true)
     }
 
     @TestCase
@@ -474,9 +474,9 @@ public class CangjieEvalAbcdeRunnerCompletionTest {
             @Expect(ckbAbcdeExtractSingleCompletion(raw.toArray()).ok,false)
         }
         let command=ckbAbcdeCertificationClaudeCommand("case","home","profile","claude","GLM-5.2","transcript","stderr")
-        let probe=ckbAbcdeRunCompletionCapabilityProbe(command,p3Terminal("public func answer(): Int64 { 42 }").toArray(),"provider_default_not_client_exposed")
+        let probe=ckbAbcdeRunCompletionCapabilityProbe(command,glm52TextTerminal("public func answer(): Int64 { 42 }").toArray(),"provider_default_not_client_exposed")
         @Expect(probe.ok,true);@Expect(command.contains("--tools ''"),true);@Expect(command.contains("--max-turns 1"),true)
-        @Expect(command.contains("--output-format stream-json"),true);@Expect(command.contains("additionalProperties"),true)
+        @Expect(command.contains("--output-format stream-json"),true);@Expect(command.contains("--json-schema"),false)
         @Expect(command.contains("output-schema.json"),false)
         @Expect(command.contains("ANTHROPIC_AUTH_TOKEN=\"$GLM_API_KEY\""),true)
         @Expect(command.contains("ANTHROPIC_BASE_URL=\"$GLM_BASE_URL\""),true)
@@ -488,6 +488,42 @@ public class CangjieEvalAbcdeRunnerCompletionTest {
         let assessed=ckbAbcdeAssessSample(p3Terminal("main() {}"),"GLM-5.2")
         @Expect(assessed.completeResult,true);@Expect(assessed.identityMatched,true);@Expect(assessed.toolEventCount,0)
         @Expect(command.toAsciiLower().contains("authorization"),false)
+    }
+
+    // TC-TEXT-POS-01 / TC-TEXT-BND-01
+    @TestCase
+    public func terminalTextCompletionAcceptsOneCanonicalUnicodePayload(): Unit {
+        let solution="public func answer(): String { \"中文😀\\n\" }"
+        let transcript=glm52TextTerminal(solution)
+        let completion=ckbAbcdeExtractSingleCompletion(transcript.toArray())
+        @Expect(completion.ok,true);@Expect(completion.solutionCj,solution)
+        @Expect(completion.completionCount,1);@Expect(completion.toolCallCount,0)
+        @Expect(completion.answerHash,benchmarkGapSha256(solution))
+        let assessment=ckbAbcdeAssessSample(transcript,"GLM-5.2")
+        @Expect(assessment.completeResult,true);@Expect(assessment.identityMatched,true)
+        @Expect(assessment.terminalResultCount,1);@Expect(assessment.toolEventCount,0)
+    }
+
+    // TC-TEXT-NEG-01 / TC-TEXT-HIST-01
+    @TestCase
+    public func terminalTextCompletionRejectsSchemaDriftToolsModelsAndR41Failure(): Unit {
+        let solution="public func answer(): Int64 { 42 }"
+        let canonical=glm52TextTerminal(solution)
+        @Expect(ckbAbcdeExtractSingleCompletion(canonical.replace("{\\\"solution_cj\\\":\\\"", "{ \\\"solution_cj\\\":\\\"").toArray()).diagnostic,
+            "completion_schema_invalid")
+        @Expect(ckbAbcdeExtractSingleCompletion(canonical.replace("}\\\"}", ",\\\"extra\\\":1}\\\"}").toArray()).ok,false)
+        @Expect(ckbAbcdeExtractSingleCompletion(glm52TextTerminalPair(solution,"public func answer(): Int64 { 43 }").toArray()).diagnostic,
+            "completion_schema_invalid")
+        @Expect(ckbAbcdeExtractSingleCompletion(canonical.replace("GLM-5.2","other-model").toArray()).diagnostic,
+            "completion_observed_model_mismatch")
+        @Expect(ckbAbcdeExtractSingleCompletion(canonical.replace("glm-5.2","other-model").toArray()).diagnostic,
+            "completion_observed_model_mismatch")
+        let tool=canonical.replace("\n{\"type\":\"result\"", "\n"+tcNativeToolUse(solution,"forbidden")+"\n{\"type\":\"result\"")
+        @Expect(ckbAbcdeExtractSingleCompletion(tool.toArray()).diagnostic,"completion_tool_use_forbidden")
+        @Expect(ckbAbcdeExtractSingleCompletion(glm52TextTerminal("").toArray()).diagnostic,"completion_empty")
+        let r41="{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"GLM-5.2\"}\n"+
+            tcNativeToolUse("truncated","r41")+"\n{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"modelUsage\":{\"GLM-5.2\":{}}}"
+        @Expect(ckbAbcdeExtractSingleCompletion(r41.toArray()).diagnostic,"completion_unsuccessful_result")
     }
 
     // TC-UT-01 / TC-BND-01
@@ -601,6 +637,16 @@ private class TcNativeStructuredProvider <: CkbAbcdeCertificationProviderExecuto
 
 private func p3Terminal(solution:String):String{p3TerminalFields("\"solution_cj\":\"${ckbAbcdeJsonEscape(solution)}\"")}
 private func p3TerminalFields(fields:String):String{"{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"modelUsage\":{\"GLM-5.2\":{}},\"structured_output\":{${fields}}}"}
+private func glm52TextTerminal(solution:String):String{
+    glm52TextTerminalPair(solution,solution)
+}
+private func glm52TextTerminalPair(textSolution:String,resultSolution:String):String{
+    let textPayload="{\"solution_cj\":\"${ckbAbcdeJsonEscape(textSolution)}\"}"
+    let resultPayload="{\"solution_cj\":\"${ckbAbcdeJsonEscape(resultSolution)}\"}"
+    "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"GLM-5.2\"}\n"+
+        "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"model\":\"glm-5.2\",\"content\":[{\"type\":\"text\",\"text\":\"${ckbAbcdeJsonEscape(textPayload)}\"}]}}\n"+
+        "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"modelUsage\":{\"GLM-5.2\":{}},\"result\":\"${ckbAbcdeJsonEscape(resultPayload)}\"}"
+}
 private func tcNativeToolUse(solution:String,id:String):String{"{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"model\":\"glm-5.2\",\"content\":[{\"type\":\"tool_use\",\"name\":\"StructuredOutput\",\"id\":\"${id}\",\"input\":{\"solution_cj\":\"${ckbAbcdeJsonEscape(solution)}\"}}]}}"}
 private func tcNativeStructuredCompletion(solution:String):String{"{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"GLM-5.2\"}\n"+tcNativeToolUse(solution,"native-1")+"\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"native-1\",\"content\":\"Structured output provided successfully\"}]}}"}
 private func tcWrappedNativeStructuredCompletion(solution:String):String{
