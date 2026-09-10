@@ -518,6 +518,15 @@ public class CangjieEvalAbcdeRunnerCompletionTest {
             "completion_observed_model_mismatch")
         @Expect(ckbAbcdeExtractSingleCompletion(canonical.replace("glm-5.2","other-model").toArray()).diagnostic,
             "completion_observed_model_mismatch")
+        @Expect(ckbAbcdeExtractSingleCompletion(glm52TextTerminalWithModel(solution,"openai/glm-5.2").toArray()).ok,true)
+        @Expect(ckbAbcdeExtractSingleCompletion(glm52TextTerminalWithModel(solution,"anthropic/glm-5.2").toArray()).diagnostic,
+            "completion_observed_model_mismatch")
+        @Expect(ckbAbcdeExtractSingleCompletion(glm52TextTerminalWithModel(solution,"openai/glm-5.2-preview").toArray()).diagnostic,
+            "completion_observed_model_mismatch")
+        @Expect(ckbAbcdeExtractSingleCompletion(glm52TextTerminalWithModel(solution,"OpenAI/GLM-5.2").toArray()).diagnostic,
+            "completion_observed_model_mismatch")
+        @Expect(ckbAbcdeExtractSingleCompletion(glm52TextTerminalWithModel(solution,"").toArray()).diagnostic,
+            "completion_observed_model_mismatch")
         let tool=canonical.replace("\n{\"type\":\"result\"", "\n"+tcNativeToolUse(solution,"forbidden")+"\n{\"type\":\"result\"")
         @Expect(ckbAbcdeExtractSingleCompletion(tool.toArray()).diagnostic,"completion_tool_use_forbidden")
         @Expect(ckbAbcdeExtractSingleCompletion(glm52TextTerminal("").toArray()).diagnostic,"completion_empty")
@@ -638,13 +647,19 @@ private class TcNativeStructuredProvider <: CkbAbcdeCertificationProviderExecuto
 private func p3Terminal(solution:String):String{p3TerminalFields("\"solution_cj\":\"${ckbAbcdeJsonEscape(solution)}\"")}
 private func p3TerminalFields(fields:String):String{"{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"modelUsage\":{\"GLM-5.2\":{}},\"structured_output\":{${fields}}}"}
 private func glm52TextTerminal(solution:String):String{
-    glm52TextTerminalPair(solution,solution)
+    glm52TextTerminalWithModel(solution,"glm-5.2")
+}
+private func glm52TextTerminalWithModel(solution:String,assistantModel:String):String{
+    glm52TextTerminalPairWithModel(solution,solution,assistantModel)
 }
 private func glm52TextTerminalPair(textSolution:String,resultSolution:String):String{
+    glm52TextTerminalPairWithModel(textSolution,resultSolution,"glm-5.2")
+}
+private func glm52TextTerminalPairWithModel(textSolution:String,resultSolution:String,assistantModel:String):String{
     let textPayload="{\"solution_cj\":\"${ckbAbcdeJsonEscape(textSolution)}\"}"
     let resultPayload="{\"solution_cj\":\"${ckbAbcdeJsonEscape(resultSolution)}\"}"
     "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"GLM-5.2\"}\n"+
-        "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"model\":\"glm-5.2\",\"content\":[{\"type\":\"text\",\"text\":\"${ckbAbcdeJsonEscape(textPayload)}\"}]}}\n"+
+        "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"model\":\"${ckbAbcdeJsonEscape(assistantModel)}\",\"content\":[{\"type\":\"text\",\"text\":\"${ckbAbcdeJsonEscape(textPayload)}\"}]}}\n"+
         "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"modelUsage\":{\"GLM-5.2\":{}},\"result\":\"${ckbAbcdeJsonEscape(resultPayload)}\"}"
 }
 private func tcNativeToolUse(solution:String,id:String):String{"{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"model\":\"glm-5.2\",\"content\":[{\"type\":\"tool_use\",\"name\":\"StructuredOutput\",\"id\":\"${id}\",\"input\":{\"solution_cj\":\"${ckbAbcdeJsonEscape(solution)}\"}}]}}"}

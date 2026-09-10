@@ -677,7 +677,7 @@ private func ckbAbcdeTerminalTextResult(events:ArrayList<JsonObject>,terminal:Js
         }
     }
     if(toolEvents!=0){result.diagnostic="completion_tool_use_forbidden";return result}
-    if(initCount!=1||observedModel!="GLM-5.2"||textCount!=1||textModel!="glm-5.2"){result.diagnostic="completion_observed_model_mismatch";return result}
+    if(initCount!=1||observedModel!="GLM-5.2"||textCount!=1||!ckbAbcdeGlm52AssistantModel(textModel)){result.diagnostic="completion_observed_model_mismatch";return result}
     let payload=try{ckbAbcdeManifestString(terminal,"result")}catch(_:Exception){result.diagnostic="completion_schema_invalid";return result}
     if(text!=payload){result.diagnostic="completion_schema_invalid";return result}
     try{
@@ -689,6 +689,10 @@ private func ckbAbcdeTerminalTextResult(events:ArrayList<JsonObject>,terminal:Js
         if(solution==""){result.diagnostic="completion_empty";return result}
         result.ok=true;result.solutionCj=solution;result.diagnostic="ok";result
     }catch(_:Exception){result.diagnostic="malformed_json";result}
+}
+
+private func ckbAbcdeGlm52AssistantModel(model:String):Bool{
+    model=="glm-5.2"||model=="openai/glm-5.2"
 }
 
 public func ckbAbcdeExtractSingleCompletion(bytes: Array<UInt8>): CkbAbcdeSingleCompletion {
