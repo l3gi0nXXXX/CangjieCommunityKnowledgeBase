@@ -299,6 +299,108 @@ public class CangjieEvalFailureTriageTest {
             "--source-root", "/tmp", "--output-root", "/tmp/out"]), 2)
         @Expect(runCkbDevelopmentProjectionAggregateCli(["cangjie-development-projection-aggregate", "evaluate",
             "--selection-manifest", "/tmp/a", "--authority-manifest", "/tmp/b", "--dataset-root", "/tmp"]), 2)
+        @Expect(runCkbDevelopmentProjectionAggregateCli(["cangjie-development-projection-aggregate", "evaluate",
+            "--selection-manifest", "/tmp/a", "--selection-hash", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "--authority-manifest", "/tmp/b", "--dataset-root", "/tmp", "--output-root", "/tmp/out",
+            "--test-timeout-seconds", "0"]), 2)
+        @Expect(runCkbDevelopmentProjectionAggregateCli(["cangjie-development-projection-aggregate", "evaluate",
+            "--selection-manifest", "/tmp/a", "--selection-hash", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "--authority-manifest", "/tmp/b", "--dataset-root", "/tmp", "--output-root", "/tmp/out",
+            "--test-timeout-seconds", "3601"]), 2)
+    }
+
+    // DPA-RESUME-POS-01 / DPA-RESUME-NEG-01 / DPA-TIMEOUT-BND-01 / DPA-FAIL-HIST-01
+    @TestCase
+    public func dpaResumeRevalidatesDiskEvidenceAndRerunsOnlyTimedOutPlusSuite(): Unit {
+        let relative = Path("target/dpa-resume")
+        if (exists(relative)) { _ = launch("/bin/rm", ["-rf", relative.toString()]).wait() }
+        Directory.create(relative, recursive: true)
+        let root = canonicalize(relative); let sourceRoot = root.join("sources")
+        Directory.create(sourceRoot, recursive: true)
+        for (i in 0..164) { dpaWriteHistoricalCase(sourceRoot.join("run"), p5CaseId(i), "old-v1", "resume") }
+        let selection = root.join("selection.jsonl")
+        let selected = selectCkbDevelopmentProjectionSources(sourceRoot.toString(), selection.toString())
+        @Expect(selected.ok, true)
+        let datasetRoot = canonicalize(Path("cangjie_eval/cases/Cangjie-HumanEval"))
+        let authorityPath = root.join("authority.jsonl")
+        @Expect(buildCangjieHumanEvalManifest(datasetRoot.toString(), authorityPath.toString()).ok, true)
+
+        let firstExecutor = DpaFakeSuiteExecutor()
+        firstExecutor.failCase = "CJ-HUMANEVAL-015"; firstExecutor.failSuite = "plus"
+        firstExecutor.timeoutFailure = true
+        let firstRoot = root.join("r1")
+        let first = aggregateCkbDevelopmentProjection(selection.toString(), authorityPath.toString(),
+            datasetRoot.toString(), firstRoot.toString(), expectedSelectionHash: selected.sourceManifestHash,
+            testTimeoutSeconds: 180, executor: firstExecutor)
+        @Expect(first.ok, false); @Expect(first.diagnostic, "current_suite_evaluation_failed:CJ-HUMANEVAL-015")
+        @Expect(firstExecutor.calls, 32); @Expect(firstExecutor.baseCalls, 16); @Expect(firstExecutor.plusCalls, 16)
+        let emptyPlusLog = firstRoot.join("current-suite-evidence/CJ-HUMANEVAL-015/plus-test.log")
+        @Expect(File.readFrom(emptyPlusLog).size, 0)
+
+        // Historical r1 reports may contain only the stable failure envelope; resume authority comes from disk evidence.
+        File.writeTo(firstRoot.join("failure-report.json"),
+            "{\"schemaVersion\":\"ckb-development-projection-failure-v1\",\"diagnostic\":\"current_suite_evaluation_failed:CJ-HUMANEVAL-015\",\"providerCalled\":false}\n".toArray())
+        let reportBefore = benchmarkGapSha256(String.fromUtf8(File.readFrom(firstRoot.join("failure-report.json"))))
+        let baseBefore = benchmarkGapSha256(String.fromUtf8(File.readFrom(firstRoot.join(
+            "current-suite-evidence/CJ-HUMANEVAL-015/base-test-execution.json"))))
+        let secondExecutor = DpaFakeSuiteExecutor(); let secondRoot = root.join("r2")
+        let second = aggregateCkbDevelopmentProjection(selection.toString(), authorityPath.toString(),
+            datasetRoot.toString(), secondRoot.toString(), expectedSelectionHash: selected.sourceManifestHash,
+            testTimeoutSeconds: 3600, resumeRoot: firstRoot.toString(), executor: secondExecutor)
+        @Expect(second.diagnostic, "ok"); @Expect(second.ok, true); @Expect(secondExecutor.calls, 297)
+        @Expect(secondExecutor.baseCalls, 148); @Expect(secondExecutor.plusCalls, 149)
+        @Expect(secondExecutor.firstCall, "plus:CJ-HUMANEVAL-015")
+        @Expect(benchmarkGapSha256(String.fromUtf8(File.readFrom(firstRoot.join("failure-report.json")))), reportBefore)
+        @Expect(benchmarkGapSha256(String.fromUtf8(File.readFrom(firstRoot.join(
+            "current-suite-evidence/CJ-HUMANEVAL-015/base-test-execution.json")))), baseBefore)
+        let evidence = String.fromUtf8(File.readFrom(secondRoot.join("development-projection-evidence.json")))
+        @Expect(evidence.contains("\"requestedTestTimeoutSeconds\":3600"), true)
+        @Expect(evidence.contains("\"resumedFromRoot\":\"${firstRoot.toString()}\""), true)
+        @Expect(evidence.contains("\"reusedCompleteCaseCount\":15"), true)
+        @Expect(evidence.contains("\"reusedSuiteCount\":31"), true)
+        @Expect(evidence.contains("\"caseId\":\"CJ-HUMANEVAL-000\"") &&
+            evidence.contains("\"baseTestTimeoutSeconds\":180,\"plusTestTimeoutSeconds\":180"), true)
+        @Expect(evidence.contains("\"caseId\":\"CJ-HUMANEVAL-015\"") &&
+            evidence.contains("\"baseTestTimeoutSeconds\":180,\"plusTestTimeoutSeconds\":3600"), true)
+        @Expect(evidence.contains("\"baseTestTimeoutSeconds\":3600,\"plusTestTimeoutSeconds\":3600"), true)
+
+        @Expect(aggregateCkbDevelopmentProjection(selection.toString(), authorityPath.toString(),
+            datasetRoot.toString(), root.join("timeout-zero").toString(), expectedSelectionHash: selected.sourceManifestHash,
+            testTimeoutSeconds: 0, executor: DpaFakeSuiteExecutor()).diagnostic, "projection_path_or_identity_invalid")
+        @Expect(aggregateCkbDevelopmentProjection(selection.toString(), authorityPath.toString(),
+            datasetRoot.toString(), root.join("timeout-high").toString(), expectedSelectionHash: selected.sourceManifestHash,
+            testTimeoutSeconds: 3601, executor: DpaFakeSuiteExecutor()).diagnostic, "projection_path_or_identity_invalid")
+
+        let hiddenParent = root.join("hidden"); Directory.create(hiddenParent, recursive: true)
+        let hiddenRoot = hiddenParent.join("r1")
+        @Expect(launch("/bin/cp", ["-R", firstRoot.toString(), hiddenRoot.toString()]).wait(), 0)
+        let hiddenExecutor = DpaFakeSuiteExecutor()
+        @Expect(aggregateCkbDevelopmentProjection(selection.toString(), authorityPath.toString(),
+            datasetRoot.toString(), root.join("hidden-rejected").toString(), expectedSelectionHash: selected.sourceManifestHash,
+            testTimeoutSeconds: 3600, resumeRoot: hiddenRoot.toString(), executor: hiddenExecutor).diagnostic,
+            "resume_root_invalid")
+        @Expect(hiddenExecutor.calls, 0)
+
+        let laterCase = firstRoot.join("current-suite-evidence/CJ-HUMANEVAL-017")
+        Directory.create(laterCase, recursive: true)
+        let nonContiguousExecutor = DpaFakeSuiteExecutor()
+        @Expect(aggregateCkbDevelopmentProjection(selection.toString(), authorityPath.toString(),
+            datasetRoot.toString(), root.join("non-contiguous").toString(), expectedSelectionHash: selected.sourceManifestHash,
+            testTimeoutSeconds: 3600, resumeRoot: firstRoot.toString(), executor: nonContiguousExecutor).diagnostic,
+            "resume_non_contiguous_or_unsafe:CJ-HUMANEVAL-015")
+        @Expect(nonContiguousExecutor.calls, 0); @Expect(launch("/bin/rm", ["-rf", laterCase.toString()]).wait(), 0)
+
+        let plusExecutionPath = firstRoot.join("current-suite-evidence/CJ-HUMANEVAL-015/plus-test-execution.json")
+        let plusExecution = String.fromUtf8(File.readFrom(plusExecutionPath))
+        File.writeTo(plusExecutionPath, plusExecution.replace("\"timedOut\":true", "\"timedOut\":false").toArray())
+        let mismatchExecutor = DpaFakeSuiteExecutor()
+        @Expect(aggregateCkbDevelopmentProjection(selection.toString(), authorityPath.toString(),
+            datasetRoot.toString(), root.join("state-mismatch").toString(), expectedSelectionHash: selected.sourceManifestHash,
+            testTimeoutSeconds: 3600, resumeRoot: firstRoot.toString(), executor: mismatchExecutor).diagnostic,
+            "resume_suite_evidence_invalid:CJ-HUMANEVAL-015")
+        @Expect(mismatchExecutor.calls, 0)
+        File.writeTo(plusExecutionPath, plusExecution.toArray())
+        _ = launch("/bin/rm", ["-rf", relative.toString()]).wait()
     }
 
     // DPA-HIST-01
@@ -409,12 +511,23 @@ public class CangjieEvalFailureTriageTest {
 
 private class DpaFakeSuiteExecutor <: CkbAbcdeCompletionSuiteExecutor {
     var calls: Int64 = 0
+    var baseCalls: Int64 = 0
+    var plusCalls: Int64 = 0
     var failCase: String = ""
+    var failSuite: String = ""
+    var timeoutFailure: Bool = false
+    var firstCall: String = ""
     public init() {}
     public override func execute(suite: String, caseSrc: String, workspace: String): CkbAbcdeCommandResult {
         calls += 1
+        if (firstCall == "") { firstCall = "${suite}:${Path(caseSrc).fileName}" }
+        if (suite == "base") { baseCalls += 1 } else if (suite == "plus") { plusCalls += 1 }
         let result = CkbAbcdeCommandResult()
-        if (failCase != "" && caseSrc.endsWith(failCase)) { result.exitCode = 1; result.stdout = "FAIL ${suite}" }
+        if (failCase != "" && caseSrc.endsWith(failCase) && (failSuite == "" || failSuite == suite)) {
+            result.exitCode = if (timeoutFailure) { 124 } else { 1 }
+            result.timedOut = timeoutFailure; result.pidKilled = timeoutFailure
+            if (!timeoutFailure) { result.stdout = "FAIL ${suite}" }
+        }
         else { result.exitCode = 0; result.stdout = "PASS ${suite} 中文🙂" }
         result
     }

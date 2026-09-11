@@ -1,6 +1,7 @@
 package cangjie_community_knowledge_base
 
 import std.collection.{ArrayList, HashMap, HashSet}
+import std.convert.Parsable
 import std.fs.{Directory, File, FileInfo, Path, canonicalize, exists, remove}
 import std.process.launch
 import std.sort.*
@@ -158,6 +159,17 @@ private func ckbDpaRead(path: String, limit: Int64): (String, String, String) {
     let text = try { String.fromUtf8(read[1]) }
         catch (_: Exception) { return ("invalid_response_encoding", "", "") }
     ("ok", text, ckbDpaHash(read[1]))
+}
+
+private func ckbDpaReadAllowEmpty(path: String, limit: Int64): (String, String, String) {
+    if (!ckbDpaCanonicalFile(path)) { return ("artifact_read_failed", "", "") }
+    try {
+        let bytes = File.readFrom(Path(path))
+        if (bytes.size > limit) { return ("artifact_read_failed", "", "") }
+        let text = try { String.fromUtf8(bytes) }
+            catch (_: Exception) { return ("invalid_response_encoding", "", "") }
+        ("ok", text, ckbDpaHash(bytes))
+    } catch (_: Exception) { ("artifact_read_failed", "", "") }
 }
 
 private func ckbDpaString(object: JsonObject, key: String): String {
@@ -405,13 +417,158 @@ public func selectCkbDevelopmentProjectionSources(sourceRoot: String,
     out
 }
 
+private class CkbDpaResumePlan {
+    var ok: Bool = true
+    var diagnostic: String = "ok"
+    var nextIndex: Int64 = 0
+    var reuseBaseAtNext: Bool = false
+    var rows: ArrayList<String> = ArrayList<String>()
+    init() {}
+    func fail(value: String): Unit { ok = false; diagnostic = value }
+}
+
+private func ckbDpaCurrentSuiteState(raw: String, answerHash: String,
+    expectedSequence: Int64): (Bool, Bool, Int64, Bool, Bool, Bool) {
+    try {
+        let value = JsonValue.fromStr(raw).asObject()
+        if (value.getFields().size != 8 || ckbDpaString(value, "schemaVersion") != "ckb-completion-suite-result-v1" ||
+            ckbDpaString(value, "answerHash") != answerHash || ckbDpaInt(value, "sequence") != expectedSequence) {
+            return (false, false, -1, false, false, false)
+        }
+        let passed = ckbDpaBool(value, "passed"); let exit = ckbDpaInt(value, "exitCode")
+        let timedOut = ckbDpaBool(value, "timedOut"); let runner = ckbDpaBool(value, "runnerFailure")
+        let encoding = ckbDpaBool(value, "encodingFailure")
+        if (passed && (exit != 0 || timedOut || runner || encoding)) { return (false, false, exit, timedOut, runner, encoding) }
+        if (!passed && exit == 0 && !timedOut && !runner && !encoding) {
+            return (false, false, exit, timedOut, runner, encoding)
+        }
+        (true, passed, exit, timedOut, runner, encoding)
+    } catch (_: Exception) { (false, false, -1, false, false, false) }
+}
+
+private func ckbDpaCurrentExecutionState(raw: String, suite: String,
+    state: (Bool, Bool, Int64, Bool, Bool, Bool)): (Bool, Int64) {
+    try {
+        let value = JsonValue.fromStr(raw).asObject()
+        let timeout = ckbDpaInt(value, "timeoutSeconds")
+        if (value.getFields().size != 11 || ckbDpaString(value, "schemaVersion") != "ckb-completion-suite-execution-v1" ||
+            ckbDpaString(value, "suite") != suite || timeout < 1 || timeout > 3600) { return (false, -1) }
+        let exit = ckbDpaInt(value, "exitCode"); let timedOut = ckbDpaBool(value, "timedOut")
+        let runner = ckbDpaBool(value, "runnerFailure"); let encoding = ckbDpaBool(value, "encodingFailure")
+        let attempted = ckbDpaBool(value, "terminationAttempted"); let terminated = ckbDpaBool(value, "terminated")
+        _ = ckbDpaInt(value, "workerPid"); _ = ckbDpaString(value, "diagnostic")
+        (exit == state[2] && timedOut == state[3] && runner == state[4] && encoding == state[5] &&
+            attempted == timedOut && (!timedOut || terminated), timeout)
+    } catch (_: Exception) { (false, -1) }
+}
+
+private func ckbDpaResumeRootEntries(root: Path): (Bool, Array<String>) {
+    let names = ArrayList<String>()
+    try {
+        for (entry in Directory.readFrom(root)) {
+            if (entry.isSymbolicLink() || !entry.isDirectory() || !entry.name.startsWith("CJ-HUMANEVAL-")) {
+                return (false, Array<String>())
+            }
+            names.add(entry.name)
+        }
+        let out = names.toArray(); sort(out); (true, out)
+    } catch (_: Exception) { (false, Array<String>()) }
+}
+
+private func ckbDpaResumeCaseTreeExact(root: Path): Bool {
+    let expected = ["base-test-execution.json", "base-test-result.json", "base-test.log",
+        "frozen-completion", "plus-test-execution.json", "plus-test-result.json", "plus-test.log"]
+    let names = ArrayList<String>()
+    try {
+        for (entry in Directory.readFrom(root)) {
+            if (entry.isSymbolicLink()) { return false }
+            if (entry.name == "frozen-completion") {
+                if (!entry.isDirectory()) { return false }
+                var count: Int64 = 0
+                for (frozen in Directory.readFrom(entry.path)) {
+                    if (frozen.isSymbolicLink() || !frozen.isRegular() || frozen.name != "solution.cj") { return false }
+                    count += 1
+                }
+                if (count != 1) { return false }
+            } else if (!entry.isRegular()) { return false }
+            names.add(entry.name)
+        }
+        let actual = names.toArray(); sort(actual); actual == expected
+    } catch (_: Exception) { false }
+}
+
+private func ckbDpaResumePlan(resumeRoot: String, sources: Array<CkbDpaSourceCase>,
+    authority: CangjieHumanEvalManifestResult): CkbDpaResumePlan {
+    let plan = CkbDpaResumePlan()
+    if (resumeRoot == "") { return plan }
+    if (!ckbDpaSafeSourceRoot(resumeRoot)) { plan.fail("resume_root_invalid"); return plan }
+    let report = ckbDpaRead(Path(resumeRoot).join("failure-report.json").toString(), 32 * 1024 * 1024)
+    if (report[0] != "ok") { plan.fail("resume_failure_report_invalid"); return plan }
+    try {
+        let reportObject = JsonValue.fromStr(report[1]).asObject()
+        if (ckbDpaString(reportObject, "schemaVersion") != "ckb-development-projection-failure-v1" ||
+            ckbDpaBool(reportObject, "providerCalled") || ckbDpaString(reportObject, "diagnostic").trimAscii() == "") {
+            plan.fail("resume_failure_report_invalid"); return plan
+        }
+        let evidenceRoot = Path(resumeRoot).join("current-suite-evidence")
+        if (!ckbDpaCanonicalDirectory(evidenceRoot.toString())) { plan.fail("resume_evidence_root_invalid"); return plan }
+        let entries = ckbDpaResumeRootEntries(evidenceRoot)
+        if (!entries[0] || entries[1].size < 1 || entries[1].size > 164) {
+            plan.fail("resume_case_count_invalid"); return plan
+        }
+        for (i in 0..entries[1].size) {
+            let expectedId = ckbDpaCaseId(i)
+            if (entries[1][i] != expectedId) { plan.fail("resume_non_contiguous_or_unsafe:${expectedId}"); return plan }
+            let source = sources[i]; let authorityRow = authority.rows[i]; let caseRoot = evidenceRoot.join(expectedId)
+            if (!ckbDpaResumeCaseTreeExact(caseRoot)) { plan.fail("resume_artifact_set_invalid:${expectedId}"); return plan }
+            let names = ["frozen-completion/solution.cj", "base-test-result.json",
+                "base-test-execution.json", "base-test.log", "plus-test-result.json",
+                "plus-test-execution.json", "plus-test.log"]
+            let texts = HashMap<String, String>(); var artifactRows = ""; var first = true
+            for (name in names) {
+                let absolute = caseRoot.join(name).toString()
+                let read = if (name.endsWith(".log")) { ckbDpaReadAllowEmpty(absolute, 64 * 1024 * 1024) }
+                    else { ckbDpaRead(absolute, 64 * 1024 * 1024) }
+                if (read[0] != "ok") { plan.fail("resume_artifact_invalid:${expectedId}"); return plan }
+                texts[name] = read[1]
+                if (!first) { artifactRows += "," }; first = false
+                artifactRows += "{\"path\":\"current-suite-evidence/${expectedId}/${name}\",\"sha256\":\"${read[2]}\"}"
+            }
+            if (ckbDpaHash(texts.get("frozen-completion/solution.cj").getOrThrow().toArray()) != source.answerHash) {
+                plan.fail("resume_frozen_answer_mismatch:${expectedId}"); return plan
+            }
+            let base = ckbDpaCurrentSuiteState(texts.get("base-test-result.json").getOrThrow(), source.answerHash, 3)
+            let plus = ckbDpaCurrentSuiteState(texts.get("plus-test-result.json").getOrThrow(), source.answerHash, 4)
+            let baseExecution = ckbDpaCurrentExecutionState(
+                texts.get("base-test-execution.json").getOrThrow(), "base", base)
+            let plusExecution = ckbDpaCurrentExecutionState(
+                texts.get("plus-test-execution.json").getOrThrow(), "plus", plus)
+            if (!base[0] || !plus[0] || !baseExecution[0] || !plusExecution[0]) {
+                plan.fail("resume_suite_evidence_invalid:${expectedId}"); return plan
+            }
+            let row = "{\"caseId\":\"${expectedId}\",\"sourceRunId\":\"${triageJsonEscape(source.runId)}\",\"sourceDatasetVersion\":\"${triageJsonEscape(source.sourceDatasetVersion)}\",\"sourceEvidenceHash\":\"${source.evidenceHash}\",\"answerHash\":\"${source.answerHash}\",\"authorityCaseHash\":\"${authorityRow.caseHash}\",\"authorityTestsHash\":\"${authorityRow.testsHash}\",\"authorityPlusTestsHash\":\"${authorityRow.plusTestsHash}\",\"basePassed\":${base[1]},\"plusPassed\":${plus[1]},\"baseTestTimeoutSeconds\":${baseExecution[1]},\"plusTestTimeoutSeconds\":${plusExecution[1]},\"artifacts\":[${artifactRows}]}"
+            if (base[1] && plus[1]) { plan.rows.add(row); plan.nextIndex = i + 1 }
+            else if (base[1] && !plus[1] && i + 1 == entries[1].size) {
+                plan.reuseBaseAtNext = true; plan.nextIndex = i
+            } else { plan.fail("resume_non_contiguous_or_unsafe:${expectedId}"); return plan }
+        }
+        if (plan.nextIndex == 164 && !plan.reuseBaseAtNext) {
+            plan.fail("resume_already_complete")
+        }
+    } catch (_: Exception) { plan.fail("resume_failure_report_invalid") }
+    plan
+}
+
 public func aggregateCkbDevelopmentProjection(sourceManifestPath: String, authorityManifestPath: String,
     datasetRoot: String, outputRoot: String, expectedSelectionHash!: String = "", testTimeoutSeconds!: Int64 = 180,
+    resumeRoot!: String = "",
     executor!: CkbAbcdeCompletionSuiteExecutor = CkbAbcdeCompletionSuiteExecutor()): CkbDevelopmentProjectionAggregateResult {
     let out = CkbDevelopmentProjectionAggregateResult()
     if (!ckbDpaCanonicalFile(sourceManifestPath) || !ckbDpaCanonicalFile(authorityManifestPath) ||
         !ckbDpaCanonicalDirectory(datasetRoot) || !outputRoot.startsWith("/") || exists(Path(outputRoot)) ||
-        testTimeoutSeconds < 1) { out.diagnostic = "projection_path_or_identity_invalid"; return out }
+        testTimeoutSeconds < 1 || testTimeoutSeconds > 3600 || resumeRoot == outputRoot) {
+        out.diagnostic = "projection_path_or_identity_invalid"; return out
+    }
     let parent = Path(outputRoot).parent
     if (!ckbDpaCanonicalDirectory(parent.toString()) ||
         Path(parent.toString()).join(Path(outputRoot).fileName).toString() != outputRoot) {
@@ -445,6 +602,10 @@ public func aggregateCkbDevelopmentProjection(sourceManifestPath: String, author
     for (i in 0..164) { if (!seen.contains(ckbDpaCaseId(i))) { out.diagnostic = "projection_case_missing"; return out } }
     let sourceArray = sources.toArray()
     sort(sourceArray, by: {left: CkbDpaSourceCase, right: CkbDpaSourceCase => left.caseId.compare(right.caseId) })
+    let resume = ckbDpaResumePlan(resumeRoot, sourceArray, authority)
+    if (!resume.ok) { out.diagnostic = resume.diagnostic; return out }
+    let reusedCompleteCaseCount = resume.nextIndex
+    let reusedSuiteCount = if (resume.reuseBaseAtNext) { resume.nextIndex * 2 + 1 } else { resume.nextIndex * 2 }
     let stage = outputRoot + ".tmp-" + sourceManifest[2].replace("sha256:", "")
     try {
         if (exists(Path(stage))) { out.diagnostic = "projection_staging_conflict"; return out }
@@ -452,12 +613,29 @@ public func aggregateCkbDevelopmentProjection(sourceManifestPath: String, author
         let closures = ArrayList<CangjieEvalDevelopmentCaseClosure>(); let evidenceRows = ArrayList<String>()
         var authorityIndex: Int64 = 0
         for (sourceCase in sourceArray) {
-            let authorityRow = authority.rows[authorityIndex]; authorityIndex += 1
+            let caseIndex = authorityIndex; let authorityRow = authority.rows[authorityIndex]; authorityIndex += 1
             if (authorityRow.caseId != sourceCase.caseId) { throw Exception("current_authority_case_mismatch:${sourceCase.caseId}") }
             let caseSrc = Path(datasetRoot).join(sourceCase.caseId).toString()
             if (!ckbDpaCanonicalDirectory(caseSrc)) { throw Exception("current_case_root_invalid:${sourceCase.caseId}") }
             let relativeRoot = "current-suite-evidence/${sourceCase.caseId}"
             let evidenceRoot = Path(stage).join(relativeRoot).toString()
+            if (caseIndex < resume.nextIndex) {
+                if (launch("/bin/mkdir", ["-p", Path(evidenceRoot).parent.toString()]).wait() != 0 ||
+                    launch("/bin/cp", ["-R", Path(resumeRoot).join(relativeRoot).toString(), evidenceRoot]).wait() != 0) {
+                    throw Exception("resume_artifact_copy_failed:${sourceCase.caseId}")
+                }
+                evidenceRows.add(resume.rows[caseIndex])
+                let reused = CangjieEvalDevelopmentCaseClosure(); reused.caseId = sourceCase.caseId
+                reused.developmentPass = true; reused.category = "none"; reused.route = "none"; closures.add(reused)
+                continue
+            }
+            let reuseBase = caseIndex == resume.nextIndex && resume.reuseBaseAtNext
+            if (reuseBase) {
+                if (launch("/bin/mkdir", ["-p", Path(evidenceRoot).parent.toString()]).wait() != 0 ||
+                    launch("/bin/cp", ["-R", Path(resumeRoot).join(relativeRoot).toString(), evidenceRoot]).wait() != 0) {
+                    throw Exception("resume_artifact_copy_failed:${sourceCase.caseId}")
+                }
+            }
             let workspace = Path(stage).join(".work").join(sourceCase.caseId).toString()
             if (launch("/bin/mkdir", ["-p", evidenceRoot, Path(workspace).parent.toString()]).wait() != 0 ||
                 launch("/bin/cp", ["-R", Path(caseSrc).join("starter").toString(), workspace]).wait() != 0) {
@@ -468,9 +646,11 @@ public func aggregateCkbDevelopmentProjection(sourceManifestPath: String, author
                 throw Exception("frozen_answer_mount_failed:${sourceCase.caseId}")
             }
             let frozenPath = Path(evidenceRoot).join("frozen-completion").join("solution.cj")
-            Directory.create(frozenPath.parent, recursive: true); File.writeTo(frozenPath, sourceCase.solution.toArray())
+            if (!exists(frozenPath.parent)) { Directory.create(frozenPath.parent, recursive: true) }
+            File.writeTo(frozenPath, sourceCase.solution.toArray())
             let evaluated = ckbAbcdeEvaluateFrozenCompletion(evidenceRoot, caseSrc, workspace,
-                sourceCase.answerHash, "base,plus", testTimeoutSeconds: testTimeoutSeconds, executor: executor)
+                sourceCase.answerHash, if (reuseBase) { "plus" } else { "base,plus" },
+                testTimeoutSeconds: testTimeoutSeconds, executor: executor)
             if (exists(Path(evidenceRoot).join("suite-workspaces"))) {
                 remove(Path(evidenceRoot).join("suite-workspaces"), recursive: true)
             }
@@ -478,19 +658,36 @@ public func aggregateCkbDevelopmentProjection(sourceManifestPath: String, author
             let artifactNames = ["frozen-completion/solution.cj", "base-test-result.json",
                 "base-test-execution.json", "base-test.log", "plus-test-result.json",
                 "plus-test-execution.json", "plus-test.log"]
-            var artifactRows = ""; var firstArtifact = true
+            let artifactTexts = HashMap<String, String>(); var artifactRows = ""; var firstArtifact = true
             for (name in artifactNames) {
-                let artifact = ckbDpaRead(Path(evidenceRoot).join(name).toString(), 64 * 1024 * 1024)
+                let artifact = if (name.endsWith(".log")) {
+                    ckbDpaReadAllowEmpty(Path(evidenceRoot).join(name).toString(), 64 * 1024 * 1024)
+                } else { ckbDpaRead(Path(evidenceRoot).join(name).toString(), 64 * 1024 * 1024) }
                 if (artifact[0] != "ok") { throw Exception("current_suite_evidence_failed:${sourceCase.caseId}") }
+                artifactTexts[name] = artifact[1]
                 if (!firstArtifact) { artifactRows += "," }; firstArtifact = false
                 artifactRows += "{\"path\":\"${relativeRoot}/${name}\",\"sha256\":\"${artifact[2]}\"}"
             }
-            let passed = evaluated.baseExecuted && evaluated.plusExecuted && evaluated.basePassed && evaluated.plusPassed
-            let evidenceRow = "{\"caseId\":\"${sourceCase.caseId}\",\"sourceRunId\":\"${triageJsonEscape(sourceCase.runId)}\",\"sourceDatasetVersion\":\"${triageJsonEscape(sourceCase.sourceDatasetVersion)}\",\"sourceEvidenceHash\":\"${sourceCase.evidenceHash}\",\"answerHash\":\"${sourceCase.answerHash}\",\"authorityCaseHash\":\"${authorityRow.caseHash}\",\"authorityTestsHash\":\"${authorityRow.testsHash}\",\"authorityPlusTestsHash\":\"${authorityRow.plusTestsHash}\",\"basePassed\":${evaluated.basePassed},\"plusPassed\":${evaluated.plusPassed},\"artifacts\":[${artifactRows}]}"
+            let basePassed = if (reuseBase) { true } else { evaluated.baseExecuted && evaluated.basePassed }
+            let plusPassed = evaluated.plusExecuted && evaluated.plusPassed
+            let baseState = ckbDpaCurrentSuiteState(
+                artifactTexts.get("base-test-result.json").getOrThrow(), sourceCase.answerHash, 3)
+            let plusState = ckbDpaCurrentSuiteState(
+                artifactTexts.get("plus-test-result.json").getOrThrow(), sourceCase.answerHash, 4)
+            let baseExecution = ckbDpaCurrentExecutionState(
+                artifactTexts.get("base-test-execution.json").getOrThrow(), "base", baseState)
+            let plusExecution = ckbDpaCurrentExecutionState(
+                artifactTexts.get("plus-test-execution.json").getOrThrow(), "plus", plusState)
+            if (!baseState[0] || !plusState[0] || !baseExecution[0] || !plusExecution[0] ||
+                baseState[1] != basePassed || plusState[1] != plusPassed) {
+                throw Exception("current_suite_evidence_failed:${sourceCase.caseId}")
+            }
+            let passed = basePassed && plusPassed
+            let evidenceRow = "{\"caseId\":\"${sourceCase.caseId}\",\"sourceRunId\":\"${triageJsonEscape(sourceCase.runId)}\",\"sourceDatasetVersion\":\"${triageJsonEscape(sourceCase.sourceDatasetVersion)}\",\"sourceEvidenceHash\":\"${sourceCase.evidenceHash}\",\"answerHash\":\"${sourceCase.answerHash}\",\"authorityCaseHash\":\"${authorityRow.caseHash}\",\"authorityTestsHash\":\"${authorityRow.testsHash}\",\"authorityPlusTestsHash\":\"${authorityRow.plusTestsHash}\",\"basePassed\":${basePassed},\"plusPassed\":${plusPassed},\"baseTestTimeoutSeconds\":${baseExecution[1]},\"plusTestTimeoutSeconds\":${plusExecution[1]},\"artifacts\":[${artifactRows}]}"
             evidenceRows.add(evidenceRow)
             if (!passed) {
                 out.diagnostic = "current_suite_evaluation_failed:${sourceCase.caseId}"
-                let failure = "{\"schemaVersion\":\"ckb-development-projection-failure-v1\",\"diagnostic\":\"${out.diagnostic}\",\"providerCalled\":false,\"failedCase\":${evidenceRow},\"evaluatedCases\":[${ckbDpaJoin(evidenceRows, ",")}]}\n"
+                let failure = "{\"schemaVersion\":\"ckb-development-projection-failure-v1\",\"diagnostic\":\"${out.diagnostic}\",\"providerCalled\":false,\"requestedTestTimeoutSeconds\":${testTimeoutSeconds},\"resumedFromRoot\":\"${triageJsonEscape(resumeRoot)}\",\"reusedCompleteCaseCount\":${reusedCompleteCaseCount},\"reusedSuiteCount\":${reusedSuiteCount},\"selectionManifestHash\":\"${sourceManifest[2]}\",\"authorityManifestHash\":\"${authorityRead[2]}\",\"datasetVersion\":\"${authority.datasetVersion}\",\"failedCase\":${evidenceRow},\"evaluatedCases\":[${ckbDpaJoin(evidenceRows, ",")}]}\n"
                 File.writeTo(Path(stage).join("failure-report.json"), failure.toArray())
                 let workRoot = Path(stage).join(".work"); if (exists(workRoot)) { remove(workRoot, recursive: true) }
                 if (launch("/bin/mv", [stage, outputRoot]).wait() != 0) { throw Exception("projection_failure_publish_failed") }
@@ -501,19 +698,20 @@ public func aggregateCkbDevelopmentProjection(sourceManifestPath: String, author
         }
         let workRoot = Path(stage).join(".work"); if (exists(workRoot)) { remove(workRoot, recursive: true) }
         let closureText = renderDevelopmentClosure(closures) + "\n"
-        let evidenceText = "{\"schemaVersion\":\"ckb-development-projection-evidence-v1\",\"datasetVersion\":\"${triageJsonEscape(authority.datasetVersion)}\",\"authorityManifestPath\":\"${triageJsonEscape(authorityManifestPath)}\",\"authorityManifestHash\":\"${authorityRead[2]}\",\"datasetRoot\":\"${triageJsonEscape(datasetRoot)}\",\"sourceManifestPath\":\"${triageJsonEscape(sourceManifestPath)}\",\"sourceManifestHash\":\"${sourceManifest[2]}\",\"providerCalled\":false,\"caseCount\":164,\"cases\":[${ckbDpaJoin(evidenceRows, ",")}]}\n"
+        let evidenceText = "{\"schemaVersion\":\"ckb-development-projection-evidence-v1\",\"datasetVersion\":\"${triageJsonEscape(authority.datasetVersion)}\",\"authorityManifestPath\":\"${triageJsonEscape(authorityManifestPath)}\",\"authorityManifestHash\":\"${authorityRead[2]}\",\"datasetRoot\":\"${triageJsonEscape(datasetRoot)}\",\"sourceManifestPath\":\"${triageJsonEscape(sourceManifestPath)}\",\"sourceManifestHash\":\"${sourceManifest[2]}\",\"requestedTestTimeoutSeconds\":${testTimeoutSeconds},\"resumedFromRoot\":\"${triageJsonEscape(resumeRoot)}\",\"reusedCompleteCaseCount\":${reusedCompleteCaseCount},\"reusedSuiteCount\":${reusedSuiteCount},\"providerCalled\":false,\"caseCount\":164,\"cases\":[${ckbDpaJoin(evidenceRows, ",")}]}\n"
         File.writeTo(Path(stage).join("development-closure.json"), closureText.toArray())
         File.writeTo(Path(stage).join("development-projection-evidence.json"), evidenceText.toArray())
         if (launch("/bin/mv", [stage, outputRoot]).wait() != 0) { throw Exception("projection_publish_failed") }
     } catch (error: Exception) {
-        out.diagnostic = if (error.message.startsWith("current_") || error.message.startsWith("frozen_")) {
+        out.diagnostic = if (error.message.startsWith("current_") || error.message.startsWith("frozen_") ||
+            error.message.startsWith("resume_")) {
             error.message
         } else { "projection_atomic_publish_failed" }
         if (exists(Path(stage)) && !exists(Path(outputRoot))) {
             try {
                 let workRoot = Path(stage).join(".work"); if (exists(workRoot)) { remove(workRoot, recursive: true) }
                 File.writeTo(Path(stage).join("failure-report.json"),
-                    "{\"schemaVersion\":\"ckb-development-projection-failure-v1\",\"diagnostic\":\"${triageJsonEscape(out.diagnostic)}\",\"providerCalled\":false}\n".toArray())
+                    "{\"schemaVersion\":\"ckb-development-projection-failure-v1\",\"diagnostic\":\"${triageJsonEscape(out.diagnostic)}\",\"requestedTestTimeoutSeconds\":${testTimeoutSeconds},\"resumedFromRoot\":\"${triageJsonEscape(resumeRoot)}\",\"reusedCompleteCaseCount\":${reusedCompleteCaseCount},\"reusedSuiteCount\":${reusedSuiteCount},\"providerCalled\":false}\n".toArray())
                 if (launch("/bin/mv", [stage, outputRoot]).wait() == 0) {
                     out.sourceEvidencePath = Path(outputRoot).join("failure-report.json").toString()
                 }
@@ -529,7 +727,7 @@ public func aggregateCkbDevelopmentProjection(sourceManifestPath: String, author
 
 public func runCkbDevelopmentProjectionAggregateCli(args: Array<String>): Int64 {
     var mode = ""; var sourceRoot = ""; var selection = ""; var selectionHash = ""; var authority = ""
-    var datasetRoot = ""; var output = ""; var json = false; var command = false
+    var datasetRoot = ""; var output = ""; var resumeRoot = ""; var timeoutRaw = ""; var json = false; var command = false
     let seen = HashSet<String>(); var index: Int64 = 0
     while (index < args.size) {
         let arg = args[index]
@@ -540,7 +738,7 @@ public func runCkbDevelopmentProjectionAggregateCli(args: Array<String>): Int64 
             seen.add(arg); json = true; index += 1; continue
         }
         if (!["--source-root", "--selection-manifest", "--selection-hash", "--authority-manifest", "--dataset-root",
-            "--output", "--output-root"].contains(arg) || seen.contains(arg) || index + 1 >= args.size ||
+            "--output", "--output-root", "--resume-root", "--test-timeout-seconds"].contains(arg) || seen.contains(arg) || index + 1 >= args.size ||
             args[index + 1].startsWith("--")) {
             println("usage error: invalid development projection argument"); return 2
         }
@@ -550,6 +748,8 @@ public func runCkbDevelopmentProjectionAggregateCli(args: Array<String>): Int64 
         else if (arg == "--selection-hash") { selectionHash = value }
         else if (arg == "--authority-manifest") { authority = value }
         else if (arg == "--dataset-root") { datasetRoot = value }
+        else if (arg == "--resume-root") { resumeRoot = value }
+        else if (arg == "--test-timeout-seconds") { timeoutRaw = value }
         else { output = value }
         index += 2
     }
@@ -558,17 +758,23 @@ public func runCkbDevelopmentProjectionAggregateCli(args: Array<String>): Int64 
     }
     let result = if (mode == "select") {
         if (sourceRoot == "" || output == "" || selection != "" || selectionHash != "" || authority != "" || datasetRoot != "" ||
+            resumeRoot != "" || timeoutRaw != "" ||
             seen.contains("--output-root")) {
             println("usage error: select requires only --source-root and --output"); return 2
         }
         selectCkbDevelopmentProjectionSources(sourceRoot, output)
     } else {
-        if (selection == "" || selectionHash == "" || authority == "" || datasetRoot == "" || output == "" || sourceRoot != "" ||
+        if (selection == "" || selectionHash == "" || authority == "" || datasetRoot == "" || output == "" || sourceRoot != "" || timeoutRaw == "" ||
             seen.contains("--output")) {
-            println("usage error: evaluate requires --selection-manifest --selection-hash --authority-manifest --dataset-root --output-root")
+            println("usage error: evaluate requires --selection-manifest --selection-hash --authority-manifest --dataset-root --output-root --test-timeout-seconds")
             return 2
         }
-        aggregateCkbDevelopmentProjection(selection, authority, datasetRoot, output, expectedSelectionHash: selectionHash)
+        let timeout = try { Int64.parse(timeoutRaw) } catch (_: Exception) {
+            println("usage error: --test-timeout-seconds must be 1..3600"); return 2
+        }
+        if (timeout < 1 || timeout > 3600) { println("usage error: --test-timeout-seconds must be 1..3600"); return 2 }
+        aggregateCkbDevelopmentProjection(selection, authority, datasetRoot, output,
+            expectedSelectionHash: selectionHash, testTimeoutSeconds: timeout, resumeRoot: resumeRoot)
     }
     if (json) {
         println("{\"ok\":${result.ok},\"diagnostic\":\"${triageJsonEscape(result.diagnostic)}\",\"datasetVersion\":\"${triageJsonEscape(result.datasetVersion)}\",\"caseCount\":${result.caseCount},\"sourceManifestHash\":\"${result.sourceManifestHash}\",\"developmentClosurePath\":\"${triageJsonEscape(result.developmentClosurePath)}\",\"sourceEvidencePath\":\"${triageJsonEscape(result.sourceEvidencePath)}\"}")
