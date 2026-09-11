@@ -557,7 +557,7 @@ public class CangjieStudentContextBundleTest {
 
     // S3-BND
     @TestCase
-    public func studentRuleLimitsOrderingAndMalformedInputsFailClosed(): Unit {
+    public func studentRuleGrowthOrderingAndMalformedInputsFailClosed(): Unit {
         @Expect(runStudentContextImportCli(["cangjie-student-context-import"]), 2)
         let one = ArrayList<CkbStudentRuleCandidate>()
         one.add(s3Rule("one", 1, "one"))
@@ -566,9 +566,11 @@ public class CangjieStudentContextBundleTest {
         let sixteen = ArrayList<CkbStudentRuleCandidate>()
         for (i in 0..16) { sixteen.add(s3Rule("rule-${i}", Int64(i), "body-${i}")) }
         @Expect(compileStudentRulesBundle("rules-sixteen", sixteen).ok, true)
-        sixteen.add(s3Rule("rule-16", 16, "body-16"))
-        @Expect(compileStudentRulesBundle("rules-seventeen", sixteen).diagnostic,
-            "student_rule_count_exceeded")
+        sixteen.add(s3Rule("rule-16", 16, "body-16 中文🙂"))
+        let seventeen = compileStudentRulesBundle("rules-seventeen", sixteen)
+        @Expect(seventeen.ok, true)
+        @Expect(seventeen.ruleCount, 17)
+        @Expect(seventeen.agentsMarkdown.contains("中文🙂"), true)
 
         let priorities = ArrayList<CkbStudentRuleCandidate>()
         priorities.add(s3Rule("priority-zero", 0, "zero"))

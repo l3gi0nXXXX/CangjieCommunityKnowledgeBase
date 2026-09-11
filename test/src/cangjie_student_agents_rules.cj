@@ -203,10 +203,6 @@ public func compileStudentRulesBundle(version: String, rules: ArrayList<CkbStude
         out.diagnostic = "student_rules_bundle_empty"
         return out
     };
-    if (rules.size > 16) {
-        out.diagnostic = "student_rule_count_exceeded"
-        return out
-    }
     let identities = HashSet<String>();
     let identityContent = HashMap<String, String>();
     let ruleIds = HashMap<String, String>();

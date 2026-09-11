@@ -349,6 +349,8 @@ public class CkbCertificationS4ContractTest {
         @Expect(score.strictPassed,164)
         @Expect(rows[0].schemaVersion,"ckb-humaneval-public-evidence-v3")
         @Expect(ckbS4RulesIdentityDiagnostic(rows[0].rulesHash,rows[0].rulesTreeHash,rows[0].rulesCount),"ok")
+        @Expect(ckbS4RulesIdentityDiagnostic(rows[0].rulesHash,rows[0].rulesTreeHash,17),"ok")
+        @Expect(ckbS4RulesIdentityDiagnostic(rows[0].rulesHash,rows[0].rulesTreeHash,0),"rules_identity_invalid")
     }
 }
 

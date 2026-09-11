@@ -216,7 +216,7 @@ public func ckbS4GenerationProtocolDiagnostic(protocol: String, completionCount:
 }
 
 public func ckbS4RulesIdentityDiagnostic(rulesHash: String, rulesTreeHash: String, rulesCount: Int64): String {
-    if (!ckbS4Hash(rulesHash) || !ckbS4Hash(rulesTreeHash) || rulesCount < 1 || rulesCount > 16) {
+    if (!ckbS4Hash(rulesHash) || !ckbS4Hash(rulesTreeHash) || rulesCount < 1) {
         "rules_identity_invalid"
     } else {
         "ok"

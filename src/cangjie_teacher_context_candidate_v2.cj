@@ -133,7 +133,7 @@ public func validateTeacherContextApprovalV2(raw:String,candidate:TeacherContext
 private func ckbTeacherV2Lane(object:JsonObject,name:String,files:Array<TeacherArtifactFile>):TeacherContextLaneV2 {
     let eligible=ckbTeacherV2Bool(object,"${name}Eligible");if(eligible!=(!files.isEmpty())){throw IllegalArgumentException("candidate_lane_hash_mismatch")}
     let hash=ckbTeacherV2String(object,"${name}Hash");let treeHash=ckbTeacherV2String(object,"${name}TreeHash");let count=ckbTeacherV2Int(object,"${name}Count");let lineage=ckbTeacherV2String(object,if(name=="skills"){"skillAssetLineage"}else{"rulesAssetLineage"})
-    if(!ckbTeacherV2Hash(hash)||!ckbTeacherV2Hash(treeHash)||treeHash!=ckbTeacherV2TreeHash(files)||count<1||count>16||!["independent","humaneval_164_derived"].contains(lineage)){throw IllegalArgumentException("candidate_lane_hash_mismatch")}
+    if(!ckbTeacherV2Hash(hash)||!ckbTeacherV2Hash(treeHash)||treeHash!=ckbTeacherV2TreeHash(files)||count<1||(name=="skills"&&count>16)||!["independent","humaneval_164_derived"].contains(lineage)){throw IllegalArgumentException("candidate_lane_hash_mismatch")}
     var visible="";for(file in files){if((name=="rules"&&file.path.endsWith("/AGENTS.md"))||(name=="skills"&&file.path.endsWith("/SKILL.md"))){visible+=file.content}}
     TeacherContextLaneV2(eligible,hash,treeHash,count,lineage,visible,files)
 }
