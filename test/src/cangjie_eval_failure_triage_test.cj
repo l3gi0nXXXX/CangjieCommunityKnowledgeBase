@@ -301,6 +301,46 @@ public class CangjieEvalFailureTriageTest {
             "--selection-manifest", "/tmp/a", "--authority-manifest", "/tmp/b", "--dataset-root", "/tmp"]), 2)
     }
 
+    // DPA-HIST-01
+    @TestCase
+    public func dpaHistoricalMinimalSuiteResultRemainsEligible(): Unit {
+        let answer = benchmarkGapSha256("frozen")
+        let base = "{\"answerHash\":\"${answer}\",\"sequence\":3,\"passed\":true}"
+        let plus = "{\"answerHash\":\"${answer}\",\"sequence\":4,\"passed\":true}"
+        @Expect(validateCkbDevelopmentProjectionHistoricalSuiteResult(base, answer, 3), "ok")
+        @Expect(validateCkbDevelopmentProjectionHistoricalSuiteResult(plus, answer, 4), "ok")
+    }
+
+    // DPA-POS-02
+    @TestCase
+    public func dpaTransitionalAndCurrentSuiteResultsAreEligible(): Unit {
+        let answer = benchmarkGapSha256("frozen")
+        let transitional = "{\"answerHash\":\"${answer}\",\"sequence\":3,\"passed\":true,\"exitCode\":0,\"timedOut\":false,\"runnerFailure\":false,\"encodingFailure\":false}"
+        let current = "{\"schemaVersion\":\"ckb-completion-suite-result-v1\",\"answerHash\":\"${answer}\",\"sequence\":4,\"passed\":true,\"exitCode\":0,\"timedOut\":false,\"runnerFailure\":false,\"encodingFailure\":false}"
+        @Expect(validateCkbDevelopmentProjectionHistoricalSuiteResult(transitional, answer, 3), "ok")
+        @Expect(validateCkbDevelopmentProjectionHistoricalSuiteResult(current, answer, 4), "ok")
+    }
+
+    // DPA-NEG-02
+    @TestCase
+    public func dpaHistoricalSuiteResultRejectsSchemaStateSequenceAndExtraFields(): Unit {
+        let answer = benchmarkGapSha256("frozen")
+        let valid = "{\"answerHash\":\"${answer}\",\"sequence\":3,\"passed\":true,\"exitCode\":0,\"timedOut\":false,\"runnerFailure\":false,\"encodingFailure\":false}"
+        for (invalid in [
+            valid.replace("\"sequence\":3", "\"sequence\":4"),
+            valid.replace("\"passed\":true", "\"passed\":false"),
+            valid.replace("\"exitCode\":0", "\"exitCode\":1"),
+            valid.replace("\"timedOut\":false", "\"timedOut\":true"),
+            valid.replace("}", ",\"extra\":true}"),
+            valid.replace(",\"encodingFailure\":false", ""),
+            valid.replace(answer, benchmarkGapSha256("other")),
+            "{\"schemaVersion\":\"wrong\",\"answerHash\":\"${answer}\",\"sequence\":3,\"passed\":true,\"exitCode\":0,\"timedOut\":false,\"runnerFailure\":false,\"encodingFailure\":false}"
+        ]) {
+            @Expect(validateCkbDevelopmentProjectionHistoricalSuiteResult(invalid, answer, 3),
+                "historical_suite_contract_invalid")
+        }
+    }
+
     // S5-UT-02
     @TestCase
     public func s5Ut02ProtocolClosureIsDeterministicWithoutClassifiers(): Unit {

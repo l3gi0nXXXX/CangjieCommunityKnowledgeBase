@@ -186,6 +186,36 @@ private func ckbDpaJsonArtifact(texts: HashMap<String, String>, name: String): J
     JsonValue.fromStr(texts.get(name).getOrThrow()).asObject()
 }
 
+private func ckbDpaExactJsonFields(raw: String, object: JsonObject, fields: Array<String>): Bool {
+    if (object.getFields().size != fields.size) { return false }
+    for (field in fields) { if (raw.split("\"${field}\"").size != 2) { return false } }
+    true
+}
+
+public func validateCkbDevelopmentProjectionHistoricalSuiteResult(raw: String, answerHash: String,
+    expectedSequence: Int64): String {
+    try {
+        let suite = JsonValue.fromStr(raw).asObject()
+        let minimalFields = ["answerHash", "sequence", "passed"]
+        let fullFields = ["answerHash", "sequence", "passed", "exitCode", "timedOut", "runnerFailure", "encodingFailure"]
+        let currentFields = ["schemaVersion", "answerHash", "sequence", "passed", "exitCode", "timedOut", "runnerFailure", "encodingFailure"]
+        let minimal = ckbDpaExactJsonFields(raw, suite, minimalFields)
+        let transitional = ckbDpaExactJsonFields(raw, suite, fullFields)
+        let current = ckbDpaExactJsonFields(raw, suite, currentFields) &&
+            ckbDpaString(suite, "schemaVersion") == "ckb-completion-suite-result-v1"
+        if (!minimal && !transitional && !current) { return "historical_suite_contract_invalid" }
+        if (ckbDpaString(suite, "answerHash") != answerHash ||
+            ckbDpaInt(suite, "sequence") != expectedSequence || !ckbDpaBool(suite, "passed")) {
+            return "historical_suite_contract_invalid"
+        }
+        if (!minimal && (ckbDpaInt(suite, "exitCode") != 0 || ckbDpaBool(suite, "timedOut") ||
+            ckbDpaBool(suite, "runnerFailure") || ckbDpaBool(suite, "encodingFailure"))) {
+            return "historical_suite_contract_invalid"
+        }
+        "ok"
+    } catch (_: Exception) { "historical_suite_contract_invalid" }
+}
+
 private func ckbDpaValidateGenerationArtifacts(caseId: String, runId: String,
     sourceDatasetVersion: String, texts: HashMap<String, String>): (String, String) {
     try {
@@ -235,16 +265,9 @@ private func ckbDpaValidateGenerationArtifacts(caseId: String, runId: String,
             ckbDpaString(audit, "protocolViolationReason") != "none") {
             return ("generation_protocol_invalid", "")
         }
-        let base = ckbDpaJsonArtifact(texts, "base-test-result.json")
-        let plus = ckbDpaJsonArtifact(texts, "plus-test-result.json")
-        for (suite in [base, plus]) {
-            if (ckbDpaString(suite, "schemaVersion") != "ckb-completion-suite-result-v1" ||
-                ckbDpaString(suite, "answerHash") != answerHash || !ckbDpaBool(suite, "passed") ||
-                ckbDpaInt(suite, "exitCode") != 0 || ckbDpaBool(suite, "timedOut") ||
-                ckbDpaBool(suite, "runnerFailure") || ckbDpaBool(suite, "encodingFailure") ||
-                ckbDpaInt(suite, "sequence") <= ckbDpaInt(freeze, "sequence")) {
-                return ("historical_suite_contract_invalid", "")
-            }
+        if (validateCkbDevelopmentProjectionHistoricalSuiteResult(texts.get("base-test-result.json").getOrThrow(), answerHash, 3) != "ok" ||
+            validateCkbDevelopmentProjectionHistoricalSuiteResult(texts.get("plus-test-result.json").getOrThrow(), answerHash, 4) != "ok") {
+            return ("historical_suite_contract_invalid", "")
         }
         ("ok", answerHash)
     } catch (_: Exception) { ("artifact_malformed_json", "") }
