@@ -1,7 +1,7 @@
 package cangjie_community_knowledge_base_test
 
 import std.collection.ArrayList
-import std.fs.{Directory, File, Path, exists}
+import std.fs.{Directory, File, Path, canonicalize, exists}
 import std.process.launch
 import std.unittest.*
 import std.unittest.testmacro.*
@@ -239,6 +239,68 @@ public class CangjieEvalFailureTriageTest {
         _=launch("/bin/rm",["-rf",root]).wait()
     }
 
+    // DPA-E2E-01 / DPA-BND-01 / DPA-NEG-01
+    @TestCase
+    public func dpaSelectsBeforeCurrentEvaluationAndPublishesAuditableEvidence(): Unit {
+        let relative = Path("target/dpa-select-evaluate")
+        if (exists(relative)) { _ = launch("/bin/rm", ["-rf", relative.toString()]).wait() }
+        Directory.create(relative, recursive: true)
+        let root = canonicalize(relative); let sourceRoot = root.join("sources")
+        Directory.create(sourceRoot, recursive: true)
+        for (i in 0..164) { dpaWriteHistoricalCase(sourceRoot.join("z-run"), p5CaseId(i), if (i % 2 == 0) { "old-v1" } else { "old-v2" }, "z") }
+        dpaWriteHistoricalCase(sourceRoot.join("a-run"), "CJ-HUMANEVAL-000", "older-v0", "a")
+        let selection = root.join("selection.jsonl")
+        let selected = selectCkbDevelopmentProjectionSources(sourceRoot.toString(), selection.toString())
+        @Expect(selected.ok, true); @Expect(selected.caseCount, 164)
+        let selectionText = String.fromUtf8(File.readFrom(selection))
+        @Expect(selectionText.split("\n").size >= 164, true)
+        @Expect(selectionText.contains("/a-run/cases/CJ-HUMANEVAL-000/"), true)
+        @Expect(selectionText.contains("/z-run/cases/CJ-HUMANEVAL-000/"), false)
+        @Expect(selectCkbDevelopmentProjectionSources(sourceRoot.toString(), selection.toString()).diagnostic, "selection_path_invalid")
+
+        let datasetRoot = canonicalize(Path("cangjie_eval/cases/Cangjie-HumanEval"))
+        let authorityPath = root.join("authority.jsonl")
+        let authority = buildCangjieHumanEvalManifest(datasetRoot.toString(), authorityPath.toString())
+        @Expect(authority.ok, true); @Expect(authority.rows.size, 164)
+        let executor = DpaFakeSuiteExecutor()
+        let output = root.join("success")
+        let evaluated = aggregateCkbDevelopmentProjection(selection.toString(), authorityPath.toString(),
+            datasetRoot.toString(), output.toString(), expectedSelectionHash: selected.sourceManifestHash, executor: executor)
+        @Expect(evaluated.ok, true); @Expect(executor.calls, 328)
+        let evidence = String.fromUtf8(File.readFrom(output.join("development-projection-evidence.json")))
+        @Expect(evidence.contains("\"caseCount\":164"), true); @Expect(evidence.contains("\"providerCalled\":false"), true)
+        @Expect(evidence.contains("\"authorityPlusTestsHash\":\"sha256:"), true)
+        @Expect(evidence.contains("current-suite-evidence/CJ-HUMANEVAL-000/plus-test.log"), true)
+        @Expect(exists(output.join("current-suite-evidence/CJ-HUMANEVAL-000/frozen-completion/solution.cj")), true)
+        @Expect(exists(output.join("current-suite-evidence/CJ-HUMANEVAL-000/suite-workspaces")), false)
+
+        let tamperedPath = root.join("tampered-selection.jsonl")
+        File.writeTo(tamperedPath, selectionText.replace("sha256:", "sha256:0").toArray())
+        @Expect(aggregateCkbDevelopmentProjection(tamperedPath.toString(), authorityPath.toString(),
+            datasetRoot.toString(), root.join("tampered-output").toString(),
+            expectedSelectionHash: selected.sourceManifestHash, executor: DpaFakeSuiteExecutor()).diagnostic,
+            "selection_manifest_hash_mismatch")
+
+        let failing = DpaFakeSuiteExecutor(); failing.failCase = "CJ-HUMANEVAL-005"
+        let failedOutput = root.join("failed")
+        let failed = aggregateCkbDevelopmentProjection(selection.toString(), authorityPath.toString(),
+            datasetRoot.toString(), failedOutput.toString(), expectedSelectionHash: selected.sourceManifestHash, executor: failing)
+        @Expect(failed.ok, false); @Expect(failed.diagnostic, "current_suite_evaluation_failed:CJ-HUMANEVAL-005")
+        @Expect(failing.calls, 12); @Expect(exists(failedOutput.join("development-closure.json")), false)
+        @Expect(exists(failedOutput.join("failure-report.json")), true)
+        @Expect(exists(failedOutput.join("current-suite-evidence/CJ-HUMANEVAL-005/plus-test.log")), true)
+    }
+
+    // DPA-CLI-NEG-01
+    @TestCase
+    public func dpaCliRejectsMixedModesAndMissingRequiredArguments(): Unit {
+        @Expect(runCkbDevelopmentProjectionAggregateCli(["cangjie-development-projection-aggregate"]), 2)
+        @Expect(runCkbDevelopmentProjectionAggregateCli(["cangjie-development-projection-aggregate", "select",
+            "--source-root", "/tmp", "--output-root", "/tmp/out"]), 2)
+        @Expect(runCkbDevelopmentProjectionAggregateCli(["cangjie-development-projection-aggregate", "evaluate",
+            "--selection-manifest", "/tmp/a", "--authority-manifest", "/tmp/b", "--dataset-root", "/tmp"]), 2)
+    }
+
     // S5-UT-02
     @TestCase
     public func s5Ut02ProtocolClosureIsDeterministicWithoutClassifiers(): Unit {
@@ -303,6 +365,39 @@ public class CangjieEvalFailureTriageTest {
         @Expect(blocked.ok,false);@Expect(blocked.knowledgeGapCount,0)
         @Expect(blocked.authoritativeGapJsonl,"")
     }
+}
+
+private class DpaFakeSuiteExecutor <: CkbAbcdeCompletionSuiteExecutor {
+    var calls: Int64 = 0
+    var failCase: String = ""
+    public init() {}
+    public override func execute(suite: String, caseSrc: String, workspace: String): CkbAbcdeCommandResult {
+        calls += 1
+        let result = CkbAbcdeCommandResult()
+        if (failCase != "" && caseSrc.endsWith(failCase)) { result.exitCode = 1; result.stdout = "FAIL ${suite}" }
+        else { result.exitCode = 0; result.stdout = "PASS ${suite} 中文🙂" }
+        result
+    }
+}
+
+private func dpaWriteHistoricalCase(runRoot: Path, caseId: String, datasetVersion: String, marker: String): Unit {
+    let root = runRoot.join("cases").join(caseId).join("D-ckb-mcp-http")
+    Directory.create(root.join("frozen-completion"), recursive: true)
+    let solution = "package solution\n// ${caseId}-${marker} 中文🙂\n"
+    let answer = benchmarkGapSha256(solution)
+    let lineage = benchmarkGapSha256("${caseId}-${marker}-lineage")
+    let caseResult = "{\"caseId\":\"${caseId}\",\"runId\":\"run-${marker}\",\"datasetVersion\":\"${datasetVersion}\",\"runMode\":\"development\",\"group\":\"D-ckb-mcp-http\",\"sampleAttemptCount\":1,\"claudeAttemptCount\":1,\"transportAttemptCount\":1,\"protocolViolation\":false,\"toolCallCount\":0,\"modelRunStatus\":\"ok\",\"certificationPassAt1\":null}"
+    let freeze = "{\"answerHash\":\"${answer}\",\"sequence\":2}"
+    let generation = "{\"answerHash\":\"${answer}\",\"completionCount\":1,\"toolCallCount\":0,\"executionFeedbackCount\":0,\"interrupted\":false,\"checkpointRecovered\":false}"
+    let attempt = "{\"transportAttemptCount\":1,\"sampleAttemptCount\":1,\"lastAuditedTransportAttempt\":1,\"selectedBusinessSample\":1,\"selectedTransportAttempt\":1,\"retryCount\":0,\"unresolvedTransport\":0,\"attemptLineageHash\":\"${lineage}\"}"
+    let claude = "{\"attempt\":1,\"transportAttempt\":1,\"sampleAttempt\":1,\"exitCode\":0,\"classification\":\"business_sample\",\"completeResult\":true,\"identityMatched\":true,\"retryUsed\":false,\"fallbackUsed\":false}\n"
+    let audit = "{\"protocolViolation\":false,\"protocolViolationReason\":\"none\"}"
+    let suite = "{\"schemaVersion\":\"ckb-completion-suite-result-v1\",\"answerHash\":\"${answer}\",\"sequence\":3,\"passed\":true,\"exitCode\":0,\"timedOut\":false,\"runnerFailure\":false,\"encodingFailure\":false}"
+    File.writeTo(root.join("case-result.json"), caseResult.toArray()); File.writeTo(root.join("answer-freeze.json"), freeze.toArray())
+    File.writeTo(root.join("frozen-completion/solution.cj"), solution.toArray()); File.writeTo(root.join("generation-evidence.json"), generation.toArray())
+    File.writeTo(root.join("attempt-evidence.json"), attempt.toArray()); File.writeTo(root.join("claude-attempts.jsonl"), claude.toArray())
+    File.writeTo(root.join("protocol-audit.json"), audit.toArray()); File.writeTo(root.join("base-test-result.json"), suite.toArray())
+    File.writeTo(root.join("plus-test-result.json"), suite.replace("\"sequence\":3", "\"sequence\":4").toArray())
 }
 
 private func s1WriteOutcome(root:Path,caseId:String,passed:Bool):Unit{
