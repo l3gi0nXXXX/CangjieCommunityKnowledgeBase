@@ -388,6 +388,9 @@ public class CkbReproEnvironmentTest {
                 p6ObservedEnvironmentWriterProbe(fixture),
                 fixture.repositoryRoot)[0].ok, false)
         } finally { remove(Path(fixture.root), recursive: true) }
+    }
+
+    @TestCase
     public func aptaUt01ProviderAndTransportIdentitiesRoundTripSeparately(): Unit {
         let legacy = p6FrozenEnvironment()
         let legacyText = renderCkbReproEnvironmentLock(legacy)

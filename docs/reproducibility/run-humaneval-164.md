@@ -90,7 +90,7 @@ export CKB_COMPOSITION_MANIFEST="$CKB_REPRO_COMPOSITION_MANIFEST"
 export CKB_REPRO_CJC_EXECUTABLE="$(cd "$(dirname "$(command -v cjc)")" && pwd -P)/$(basename "$(command -v cjc)")"
 export GLM_PROVIDER="$(jq -er '.glmProvider' "$CKB_P6_ENVIRONMENT_LOCK")"
 export GLM_UPSTREAM_BASE_URL="$(jq -er '.glmBaseUrl' "$CKB_P6_ENVIRONMENT_LOCK")"
-export GLM_BASE_URL="$(jq -er 'if .schemaVersion == "ckb-repro-environment-v2" then .providerTransportEndpoint else .glmBaseUrl end' "$CKB_P6_ENVIRONMENT_LOCK")"
+export GLM_BASE_URL="$(jq -er 'if (.schemaVersion | endswith("-environment-v2")) then .providerTransportEndpoint else .glmBaseUrl end' "$CKB_P6_ENVIRONMENT_LOCK")"
 export GLM_MODEL="$(jq -er '.glmModel' "$CKB_P6_ENVIRONMENT_LOCK")"
 export GLM_CREDENTIAL_ENV="$(jq -er '.glmCredentialEnv' "$CKB_P6_ENVIRONMENT_LOCK")"
 export EMBEDDING_PROVIDER="$(jq -er '.embeddingProvider' "$CKB_P6_ENVIRONMENT_LOCK")"
@@ -100,14 +100,17 @@ export EMBEDDING_CREDENTIAL_ENV="$(jq -er '.embeddingCredentialEnv' "$CKB_P6_ENV
 export CKB_REPRO_MCP_COMMAND="$(jq -er '.mcpCommand' "$CKB_P6_ENVIRONMENT_LOCK")"
 export CKB_REPRO_MCP_TRANSPORT="$(jq -er '.mcpTransport' "$CKB_P6_ENVIRONMENT_LOCK")"
 
-if test "$(jq -er '.schemaVersion' "$CKB_P6_ENVIRONMENT_LOCK")" = ckb-repro-environment-v2; then
+test "$(jq -er '.schemaVersion | endswith("-environment-v2")' "$CKB_P6_ENVIRONMENT_LOCK")" != true || \
   test "$GLM_BASE_URL" = http://127.0.0.1:18992
+test "$(jq -er '.schemaVersion | endswith("-environment-v2")' "$CKB_P6_ENVIRONMENT_LOCK")" != true || \
   test "$(jq -er '.providerTransportMode' "$CKB_P6_ENVIRONMENT_LOCK")" = audited_local_compatibility_adapter_v1
-  : "${CKB_REPRO_PROVIDER_TRANSPORT_EVIDENCE:?set the canonical audited adapter evidence file}"
-  export CKB_REPRO_PROVIDER_TRANSPORT_EVIDENCE="$(cd "$(dirname "$CKB_REPRO_PROVIDER_TRANSPORT_EVIDENCE")" && pwd -P)/$(basename "$CKB_REPRO_PROVIDER_TRANSPORT_EVIDENCE")"
+test "$(jq -er '.schemaVersion | endswith("-environment-v2")' "$CKB_P6_ENVIRONMENT_LOCK")" != true || \
+  test -n "${CKB_REPRO_PROVIDER_TRANSPORT_EVIDENCE:-}"
+test "$(jq -er '.schemaVersion | endswith("-environment-v2")' "$CKB_P6_ENVIRONMENT_LOCK")" != true || \
+  test "$CKB_REPRO_PROVIDER_TRANSPORT_EVIDENCE" = "$(cd "$(dirname "$CKB_REPRO_PROVIDER_TRANSPORT_EVIDENCE")" && pwd -P)/$(basename "$CKB_REPRO_PROVIDER_TRANSPORT_EVIDENCE")"
+test "$(jq -er '.schemaVersion | endswith("-environment-v2")' "$CKB_P6_ENVIRONMENT_LOCK")" != true || \
   test "$(shasum -a 256 "$CKB_REPRO_PROVIDER_TRANSPORT_EVIDENCE" | awk '{print "sha256:"$1}')" = \
     "$(jq -er '.providerTransportEvidenceHash' "$CKB_P6_ENVIRONMENT_LOCK")"
-fi
 
 test "$GLM_CREDENTIAL_ENV" = GLM_API_KEY
 test "$EMBEDDING_CREDENTIAL_ENV" = CKB_EMBEDDING_TOKEN
