@@ -2102,6 +2102,12 @@ private func p6CopyUnobservableAuthorityFields(source: CkbReproEnvironmentLock,
     target.compositionManifestHash = source.compositionManifestHash
 }
 
+public func ckbReproObserveProviderIdentity(target: CkbReproEnvironmentLock,
+    provider: String, upstreamBaseUrl: String): Unit {
+    target.glmProvider = provider
+    target.glmBaseUrl = upstreamBaseUrl
+}
+
 private func p6ProbeActualConfiguration(target: CkbReproEnvironmentLock,
     expectedRepositoryRoot: String,
     repositoryRootBound!: Bool = false,
@@ -2130,6 +2136,7 @@ private func p6ProbeActualConfiguration(target: CkbReproEnvironmentLock,
         !p6ProbeCredentialPresent(embeddingCredential[1])) {
         return "environment_probe_credential_unavailable"
     }
+    ckbReproObserveProviderIdentity(target, provider[1], upstreamBaseUrl[1])
     if (target.schemaVersion == "ckb-repro-environment-v2") {
         let evidencePath = p6ProbeCanonicalInputPath(
             "CKB_REPRO_PROVIDER_TRANSPORT_EVIDENCE", "")
@@ -2206,8 +2213,6 @@ private func p6ProbeActualConfiguration(target: CkbReproEnvironmentLock,
         return "environment_probe_sandbox_unavailable"
     }
     target.serviceHeap = heap[1]
-    target.glmProvider = provider[1]
-    target.glmBaseUrl = upstreamBaseUrl[1]
     target.glmModel = model[1]
     target.glmCredentialEnv = providerCredential[1]
     target.embeddingProvider = embedding[1]

@@ -414,6 +414,20 @@ public class CkbReproEnvironmentTest {
             p6AuditedProviderAdapterEvidence().toArray()), "ok")
         @Expect(ckbReproProviderTransportEvidenceDiagnostic(legacy,
             legacy.glmBaseUrl, legacy.glmBaseUrl, Array<UInt8>()), "ok")
+        let observed = p6AuditedProviderAdapterEnvironment()
+        observed.glmProvider = ""
+        observed.glmBaseUrl = ""
+        ckbReproObserveProviderIdentity(observed, "openai-compatible",
+            "https://provider.example/v1")
+        @Expect(ckbReproProviderTransportEvidenceDiagnostic(observed,
+            "http://127.0.0.1:18992", "https://provider.example/v1",
+            p6AuditedProviderAdapterEvidence().toArray()), "ok")
+        ckbReproObserveProviderIdentity(observed, "drifted-provider",
+            "https://provider.example/v1")
+        @Expect(ckbReproProviderTransportEvidenceDiagnostic(observed,
+            "http://127.0.0.1:18992", "https://provider.example/v1",
+            p6AuditedProviderAdapterEvidence().toArray()),
+            "environment_probe_provider_transport_invalid")
         let legacyRuntime = renderCkbProviderTemplate(legacy)
         @Expect(legacyRuntime.contains(
             "GLM_BASE_URL=https://provider.example/v1\n"), true)
