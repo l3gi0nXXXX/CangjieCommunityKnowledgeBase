@@ -68,6 +68,78 @@ public class CangjieStudentContextBundleTest {
         @Expect(none.rulesMarkdown.contains("No task-specific Rule matched"),true)
     }
 
+    // RS-UT-01 / RS-NEG-01
+    @TestCase
+    public func studentContextProjectionPrefersRuneRuleForCharacterTasks(): Unit {
+        let rules=ArrayList<CkbStudentRuleCandidate>()
+        rules.add(s3ProjectionRule("polynomial-root", "Finite polynomial root procedure",
+            "Use for polynomial root refinement over coefficients.",
+            "Polynomial root search and residual certification."))
+        rules.add(s3ProjectionRule("rune-text", "Rune and Unicode character consistency",
+            "Use for character counting, Rune traversal, case conversion, or text reversal.",
+            "String and Unicode character operations."))
+        let skills=ArrayList<CkbStudentSkillCandidate>()
+        skills.add(s3ProjectionSkill("general-review", "General implementation review",
+            "Review a generated implementation."))
+        let tags=ArrayList<String>();tags.add("String");tags.add("Int64")
+        let projection=selectStudentVisibleContextProjection(
+            compileStudentRulesBundle("semantic-ranking-rules",rules).json,
+            compileStudentSkillBundle("semantic-ranking-skills",skills).json,
+            "Given a string, count how many distinct characters it contains regardless of case.",
+            "public func count_distinct_characters(string: String): Int64",tags)
+        @Expect(projection.ok,true)
+        @Expect(projection.ruleId,"rune-text")
+        @Expect(projection.rulesMarkdown.contains("Rune and Unicode character consistency"),true)
+        @Expect(projection.rulesMarkdown.contains("Finite polynomial root procedure"),false)
+    }
+
+    // RS-POS-01
+    @TestCase
+    public func studentContextProjectionKeepsPolynomialRuleForPolynomialTasks(): Unit {
+        let rules=ArrayList<CkbStudentRuleCandidate>()
+        rules.add(s3ProjectionRule("polynomial-root", "Finite polynomial root procedure",
+            "Use for polynomial root refinement over coefficients.",
+            "Polynomial root search and residual certification."))
+        rules.add(s3ProjectionRule("rune-text", "Rune and Unicode character consistency",
+            "Use for character counting, Rune traversal, case conversion, or text reversal.",
+            "String and Unicode character operations."))
+        let skills=ArrayList<CkbStudentSkillCandidate>()
+        skills.add(s3ProjectionSkill("general-review", "General implementation review",
+            "Review a generated implementation."))
+        let tags=ArrayList<String>();tags.add("ArrayList");tags.add("Int64");tags.add("Float64")
+        let projection=selectStudentVisibleContextProjection(
+            compileStudentRulesBundle("semantic-polynomial-rules",rules).json,
+            compileStudentSkillBundle("semantic-polynomial-skills",skills).json,
+            "Find a zero of a polynomial represented by coefficients.",
+            "public func find_zero(xs: ArrayList<Int64>): Float64",tags)
+        @Expect(projection.ok,true)
+        @Expect(projection.ruleId,"polynomial-root")
+    }
+
+    // RS-BND-01
+    @TestCase
+    public func studentContextSemanticRankingIsUtf8Safe(): Unit {
+        let rules=ArrayList<CkbStudentRuleCandidate>()
+        rules.add(s3ProjectionRule("polynomial-root", "Finite polynomial root procedure",
+            "Use for polynomial root refinement over coefficients.",
+            "Polynomial root search and residual certification."))
+        rules.add(s3ProjectionRule("rune-text", "Rune 与 Unicode 字符边界🙂",
+            "Use for character counting, Rune traversal, case conversion, or text reversal.",
+            "中文、emoji 与 Unicode character operations."))
+        let skills=ArrayList<CkbStudentSkillCandidate>()
+        skills.add(s3ProjectionSkill("general-review", "General implementation review",
+            "Review a generated implementation."))
+        let tags=ArrayList<String>();tags.add("String");tags.add("Unicode");tags.add("中文🙂")
+        let projection=selectStudentVisibleContextProjection(
+            compileStudentRulesBundle("semantic-unicode-rules",rules).json,
+            compileStudentSkillBundle("semantic-unicode-skills",skills).json,
+            "统计中文🙂字符串中的 distinct characters，保持完整 UTF-8 边界。",
+            "public func count_chars(value: String): Int64",tags)
+        @Expect(projection.ok,true)
+        @Expect(projection.ruleId,"rune-text")
+        @Expect(projection.rulesMarkdown.contains("中文、emoji"),true)
+    }
+
     // S3-UT
     @TestCase
     public func studentRulesRoundTripFreezeAndPublish(): Unit {

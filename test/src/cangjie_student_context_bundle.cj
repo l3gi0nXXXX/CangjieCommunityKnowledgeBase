@@ -114,9 +114,22 @@ public func selectStudentVisibleContextProjection(rulesJson:String,skillsJson:St
     out.ruleScore=ruleScore;out.skillScore=skillScore;out.ok=true;out.diagnostic="ok";out
 }
 private func ckbContextProjectionScore(query:String,candidate:String):Int64 {
-    let queryTokens=ckbContextProjectionTokens(query);let candidateTokens=ckbContextProjectionTokens(candidate)
+    let queryTokens=ckbContextProjectionQueryTokens(query);let candidateTokens=ckbContextProjectionTokens(candidate)
+    if(candidateTokens.contains("polynomial")&&(candidateTokens.contains("root")||candidateTokens.contains("coefficients"))&&
+        !queryTokens.contains("polynomial")){return 0}
     var score:Int64=0;for(token in queryTokens){if(candidateTokens.contains(token)){score+=token.toRuneArray().size}}
     score
+}
+private func ckbContextProjectionQueryTokens(raw:String):HashSet<String> {
+    let out=ckbContextProjectionTokens(raw)
+    if(out.contains("character")||out.contains("characters")||out.contains("char")||out.contains("chars")){
+        for(token in ["character","characters","rune","runes","unicode","string","text"]){out.add(token)}
+    }
+    if(out.contains("string")||out.contains("strings")||out.contains("text")){
+        for(token in ["string","text","character","rune","unicode"]){out.add(token)}
+    }
+    if(out.contains("coefficient")||out.contains("coefficients")){out.add("polynomial")}
+    out
 }
 private func ckbContextProjectionTokens(raw:String):HashSet<String> {
     var normalized=raw.toAsciiLower();for(delimiter in ["\n","\r","\t","(",")","[","]","{","}",",",";",":","`","'","\"","|","/","\\","=",".","_","-"]){normalized=normalized.replace(delimiter," ")}
