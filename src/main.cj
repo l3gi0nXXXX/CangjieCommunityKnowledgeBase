@@ -264,6 +264,11 @@ public func ckbCliMain(args: Array<String>): Int64 {
     if (cli.command == "cangjie-frozen-knowledge-reference-write") {
         return runFrozenKnowledgeReferenceWriteCli(args)
     }
+    if (cli.command == "cangjie-certification-evidence-freeze") {
+        let execution = runCkbCertificationEvidenceFreezeCli(args)
+        print(execution.output)
+        return execution.exitCode
+    }
     let repro = runCkbReproMainCli(cli.command, args)
     if (repro.handled) {
         print(repro.output)
@@ -722,6 +727,7 @@ public func ckbCliMain(args: Array<String>): Int64 {
     println("  cangjie-benchmark-gap-staging-init --config <path> --store <empty-path> [--json]")
     println("  cangjie-candidate-runtime-materialize --source-store <absolute-canonical-path> --output-store <absolute-canonical-new-path> --candidate-version <version>")
     println("  ckb-logical-proof | ckb-portable-vector-build | ckb-qdrant-snapshot create|restore|verify | ckb-retrieval-parity --mode build|verify")
+    println("  cangjie-certification-evidence-freeze --development-closure <path> --workspace-root <canonical-dir> --runtime-home-root <canonical-dir> --knowledge-version <version> --candidate-checksum <sha256> --output-root <new-path> [--json]")
     println("  ckb-repro-composition-stage --prepare-only --root <new-path> --mode <stage> --environment-plan <path> [stage-specific options] [--json]")
     println("  ckb-repro-environment-plan --environment-template <canonical-planned-path> --composition-manifest <canonical-existing-path> --run-candidate-commit <40-hex> --repository-root <canonical-path> --output <canonical-new-path> [--json]")
     println("  ckb-repro-observed-environment-freeze --environment-plan <canonical-planned-path> --composition-manifest <prepared-run-certify-path> --attestation-authority <canonical-existing-path> --repository-root <canonical-path> --output <canonical-new-path> [--json]")
