@@ -2,6 +2,7 @@ package cangjie_community_knowledge_base_test
 
 import std.collection.ArrayList
 import std.fs.{Directory, File, Path, canonicalize, exists, remove}
+import std.process.launch
 import std.unittest.*
 import std.unittest.testmacro.*
 
@@ -55,6 +56,19 @@ private class P234SnapshotDependency <: CkbQdrantSnapshotExecutor {
         let out = CkbQdrantSnapshotResponse()
         if (request.method == "GET") { out.statusCode = 404 }
         else { this.restored = true; out.statusCode = 200 }
+        out
+    }
+}
+
+private class P3SVCandidateRootSnapshotDependency <:
+    CkbQdrantSnapshotExecutor {
+    public func execute(request: CkbQdrantSnapshotRequest):
+        CkbQdrantSnapshotResponse {
+        let out = CkbQdrantSnapshotResponse()
+        out.statusCode = 200
+        out.bodyBytes = ("{\"result\":{\"status\":\"green\"," +
+            "\"points_count\":7817,\"config\":{\"params\":{\"vectors\":{" +
+            "\"size\":1024,\"distance\":\"Cosine\"}}}}}").toArray()
         out
     }
 }
@@ -311,6 +325,163 @@ public class CkbReproCliAdaptersTest {
         @Expect(fake.calls, 0)
     }
 
+    // P3SV-UT-01
+    @TestCase
+    public func p3SvUt01VerifyRequiresCandidateRootWithoutChangingOtherModes(): Unit {
+        let verify = parseCkbP3CliOptions([
+            "ckb-qdrant-snapshot", "verify", "--endpoint", "http://127.0.0.1:1",
+            "--collection", "portable-v1", "--candidate-root", "/tmp/candidate",
+            "--manifest", "/tmp/manifest.json", "--logical-manifest",
+            "/tmp/logical.json"])
+        @Expect(verify.diagnostic, "ok")
+        @Expect(verify.candidateRoot, "/tmp/candidate")
+    }
+
+    // P3SV-HIST-01
+    @TestCase
+    public func p3SvHist01OtherP3ModeContractsStayUnchanged(): Unit {
+        @Expect(parseCkbP3CliOptions([
+            "ckb-qdrant-snapshot", "verify", "--endpoint", "http://127.0.0.1:1",
+            "--collection", "portable-v1", "--manifest", "/tmp/manifest.json",
+            "--logical-manifest", "/tmp/logical.json"]).diagnostic,
+            "required_argument_missing:--candidate-root")
+        @Expect(parseCkbP3CliOptions([
+            "ckb-qdrant-snapshot", "create", "--endpoint", "http://127.0.0.1:1",
+            "--collection", "portable-v1", "--logical-manifest", "logical",
+            "--vector-proof", "vector", "--output-root", "output",
+            "--candidate-root", "candidate"]).diagnostic,
+            "argument_not_allowed:create:--candidate-root")
+        @Expect(parseCkbP3CliOptions([
+            "ckb-qdrant-snapshot", "restore", "--endpoint", "http://127.0.0.1:1",
+            "--target-collection", "portable-v1", "--snapshot", "snapshot",
+            "--manifest", "manifest"]).diagnostic, "ok")
+        @Expect(parseCkbP3CliOptions([
+            "ckb-portable-vector-build", "--candidate-root", "candidate",
+            "--environment-lock", "environment", "--output-proof", "proof"
+        ]).diagnostic, "ok")
+        @Expect(parseCkbP3CliOptions([
+            "ckb-retrieval-parity", "--mode", "verify", "--manifest", "manifest",
+            "--rest-endpoint", "http://127.0.0.1:1", "--mcp-stdio-command", "cmd",
+            "--mcp-http-endpoint", "http://127.0.0.1:2"
+        ]).diagnostic, "ok")
+    }
+
+    // P3SV-NEG-01
+    @TestCase
+    public func p3SvNeg01MissingAndInvalidCandidateRootsFailClosed(): Unit {
+        @Expect(parseCkbP3CliOptions([
+            "ckb-qdrant-snapshot", "verify", "--endpoint", "http://127.0.0.1:1",
+            "--collection", "portable-v1", "--manifest", "/tmp/manifest.json",
+            "--logical-manifest", "/tmp/logical.json"]).diagnostic,
+            "required_argument_missing:--candidate-root")
+        let fixture = Path("target/p3sv-candidate-root-negative")
+        if (exists(fixture)) { remove(fixture, recursive: true) }
+        Directory.create(fixture, recursive: true)
+        let canonicalFixture = Path(canonicalize(fixture).toString())
+        let composition = canonicalFixture.join("composition")
+        Directory.create(composition, recursive: false)
+        File.writeTo(canonicalFixture.join("not-directory"), "x".toArray())
+        let policy = CkbReleasePathPolicy()
+        @Expect(ckbReproP3VerifyCandidateRootDiagnostic(
+            "", composition.toString(), policy),
+            "p3_verify_candidate_root_invalid")
+        @Expect(ckbReproP3VerifyCandidateRootDiagnostic(
+            canonicalFixture.join("missing").toString(), composition.toString(),
+            policy), "p3_verify_candidate_root_invalid")
+        @Expect(ckbReproP3VerifyCandidateRootDiagnostic(
+            canonicalFixture.join("not-directory").toString(),
+            composition.toString(), policy),
+            "p3_verify_candidate_root_invalid")
+        let empty = canonicalFixture.join("empty-candidate")
+        Directory.create(empty, recursive: false)
+        @Expect(ckbReproP3FilesystemVerificationProvider(
+            empty.toString(), CkbPortablePathContext()).logicalReady(), false)
+        remove(fixture, recursive: true)
+    }
+
+    // P3SV-BND-01
+    @TestCase
+    public func p3SvBnd01CandidateRootMustBeCanonicalUnlinkedAndOutsideProtectedRoots(): Unit {
+        let fixture = Path("target/p3sv-candidate-root-boundary")
+        if (exists(fixture)) { remove(fixture, recursive: true) }
+        Directory.create(fixture, recursive: true)
+        let canonicalFixture = Path(canonicalize(fixture).toString())
+        let candidate = canonicalFixture.join("candidate")
+        let composition = canonicalFixture.join("composition")
+        Directory.create(candidate, recursive: false)
+        Directory.create(composition, recursive: false)
+        let policy = CkbReleasePathPolicy()
+        @Expect(ckbReproP3VerifyCandidateRootDiagnostic(
+            candidate.toString(), composition.toString(), policy), "ok")
+        @Expect(ckbReproP3VerifyCandidateRootDiagnostic(
+            "${candidate.toString()}/../candidate", composition.toString(),
+            policy), "p3_verify_candidate_root_invalid")
+        let linked = canonicalFixture.join("candidate-link")
+        @Expect(launch("/bin/ln", ["-s", candidate.toString(),
+            linked.toString()]).wait(), 0)
+        @Expect(ckbReproP3VerifyCandidateRootDiagnostic(
+            linked.toString(), composition.toString(), policy),
+            "p3_verify_candidate_root_invalid")
+        policy.productionStoreRoot = canonicalFixture.toString()
+        @Expect(ckbReproP3VerifyCandidateRootDiagnostic(
+            candidate.toString(), composition.toString(), policy),
+            "p3_verify_candidate_root_forbidden")
+        remove(fixture, recursive: true)
+    }
+
+    // P3SV-POS-01
+    @TestCase
+    public func p3SvPos01ProductionVerifyUsesFilesystemCandidateRoot(): Unit {
+        let fixture = Path("target/p3sv-production-verify")
+        if (exists(fixture)) { remove(fixture, recursive: true) }
+        Directory.create(fixture, recursive: true)
+        let canonicalFixture = Path(canonicalize(fixture).toString())
+        let candidateRoot = canonicalFixture.join("candidate")
+        Directory.create(candidateRoot, recursive: false)
+        let store = p3SvWriteCandidateStore(candidateRoot.toString())
+        let provider = ckbReproP3FilesystemVerificationProvider(
+            candidateRoot.toString(), CkbPortablePathContext())
+        @Expect(provider.logicalReady(), true)
+        @Expect(provider.visibleRuntimeInput().rawRecords.size, 1)
+
+        let logical = p234LogicalManifest()
+        let logicalPath = canonicalFixture.join("logical.json")
+        File.writeTo(logicalPath,
+            renderCkbLogicalSnapshotManifest(logical).toArray())
+        let manifest = CkbQdrantSnapshotManifest()
+        manifest.schemaVersion = "ckb-qdrant-snapshot-v1"
+        manifest.imageDigest = p234Hash("image")
+        manifest.qdrantMinorVersion = "1.14"
+        manifest.collection = logical.vectorCollection
+        manifest.distance = "Cosine"
+        manifest.dimension = logical.vectorDimension
+        manifest.points = logical.vectorCount
+        manifest.snapshotSha256 = p234Hash("snapshot")
+        manifest.logicalManifestHash = logical.manifestHash
+        manifest.vectorProofHash = logical.p3VectorProofHash
+        manifest.payloadCanonicalHash = p234Hash("payload")
+        let built = buildCkbQdrantSnapshotManifest(manifest)
+        @Expect(built.ok, true)
+        let manifestPath = canonicalFixture.join("manifest.json")
+        File.writeTo(manifestPath, built.canonicalJson.toArray())
+        let adapter: CkbP3CliAdapter = CkbP3ProductionAdapter("verify",
+            None, Some<CkbQdrantSnapshotExecutor>(
+                P3SVCandidateRootSnapshotDependency()), None,
+            Some<CkbP3VerificationInputProvider>(provider),
+            CkbReleasePathPolicy(), None, None)
+        let result = executeCkbP3CliAdapter([
+            "ckb-qdrant-snapshot", "verify", "--endpoint", "http://127.0.0.1:1",
+            "--collection", logical.vectorCollection, "--candidate-root",
+            candidateRoot.toString(), "--manifest", manifestPath.toString(),
+            "--logical-manifest", logicalPath.toString()
+        ], adapter)
+        @Expect(result.ok, true)
+        @Expect(result.diagnostic, "ok")
+        @Expect(store.loadActiveSnapshot().activeVersion,
+            logical.portableKnowledgeVersion)
+        remove(fixture, recursive: true)
+    }
+
     @TestCase
     public func p3Pos01CliAdapterRunsRestoreAndParityHumanOutput(): Unit {
         let fake = P234P3CliFake()
@@ -448,14 +619,16 @@ public class CkbReproCliAdaptersTest {
         let fake = P234P3CliFake(); fake.fail = true
         let result = executeCkbP3CliAdapter([
             "ckb-qdrant-snapshot", "verify", "--endpoint", "http://127.0.0.1:1",
-            "--collection", "c", "--manifest", "m", "--logical-manifest", "l"
+            "--collection", "c", "--candidate-root", "/tmp/candidate",
+            "--manifest", "m", "--logical-manifest", "l"
         ], fake)
         @Expect(result.diagnostic, "invalid_response_encoding")
         @Expect(result.output.contains("\"result\""), false)
         fake.fail = false; fake.explode = true
         @Expect(executeCkbP3CliAdapter([
             "ckb-qdrant-snapshot", "verify", "--endpoint", "http://127.0.0.1:1",
-            "--collection", "c", "--manifest", "m", "--logical-manifest", "l"
+            "--collection", "c", "--candidate-root", "/tmp/candidate",
+            "--manifest", "m", "--logical-manifest", "l"
         ], fake).diagnostic, "p3_adapter_execution_failed")
     }
 
@@ -848,6 +1021,52 @@ private func p234LogicalManifest(): CkbLogicalSnapshotManifest {
     let built = buildCkbLogicalSnapshotManifest(value)
     if (!built.ok) { return CkbLogicalSnapshotManifest() }
     value
+}
+
+private func p3SvWriteCandidateStore(root: String): FileKnowledgeStore {
+    let store = FileKnowledgeStore(root)
+    let version = "portable-资料🙂-v1"
+    let raw = RawRecord()
+    raw.sourceId = "p3sv-rune"
+    raw.title = "Rune iteration"
+    raw.content = "按 Rune 遍历字符串"
+    raw.contentHash = p234Hash(raw.content)
+    raw.metadata.knowledgeVersion = version
+    raw.metadata.targetVersion = "1.0.0"
+    let normalized = NormalizedRecord()
+    normalized.sourceId = raw.sourceId
+    normalized.recordKind = "knowledge_atom"
+    normalized.title = raw.title
+    normalized.chunk = raw.content
+    normalized.citation = "https://docs.cangjie-lang.cn/docs/1.0.0/"
+    normalized.metadata = raw.metadata
+    let raws = ArrayList<RawRecord>()
+    raws.add(raw)
+    let records = ArrayList<NormalizedRecord>()
+    records.add(normalized)
+    let status = KnowledgeStatus()
+    status.activeKnowledgeVersion = version
+    status.activeStateSource = "portable_candidate"
+    status.storage.rawCount = 1
+    status.storage.normalizedCount = 1
+    status.storage.indexCount = 1
+    status.storage.textIndexCount = 1
+    status.storage.vectorIndexCount = ckbReproReleaseRecordCount()
+    status.storage.vectorBackend = "qdrant"
+    status.storage.vectorState = EmbeddingProviderState.READY
+    status.storage.vectorCollection = "portable-v1"
+    status.storage.vectorActiveCollection = "portable-v1"
+    status.storage.vectorCandidateCollection = "portable-v1-candidate"
+    status.storage.vectorDimension = 1024
+    status.storage.graphBackend = "local"
+    status.storage.graphState = EmbeddingProviderState.READY
+    let committed = store.writeActiveSnapshotTransaction(status, raws, records,
+        records, ArrayList<VectorRecord>(), "portable-v1",
+        GraphBuildResult(), persistVectorFile: false)
+    if (!committed.ok) {
+        throw Exception("p3sv_candidate_store_fixture_failed")
+    }
+    store
 }
 
 private func p234LegacyFields(values: Array<String>): String {

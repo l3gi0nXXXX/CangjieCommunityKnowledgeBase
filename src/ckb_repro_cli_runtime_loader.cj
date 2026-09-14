@@ -2,7 +2,7 @@ package cangjie_community_knowledge_base
 
 import std.collection.ArrayList
 import std.env.getVariable
-import std.fs.{Path, exists, remove}
+import std.fs.{FileInfo, Path, canonicalize, exists, remove}
 
 class CkbReproProductionCliComposition {
     var ok: Bool = false
@@ -128,6 +128,49 @@ func ckbReproP3FrozenEndpointsValid(options: CkbP3CliOptions,
         options.mcpHttpEndpoint == serviceOrigin + "/mcp"
 }
 
+func ckbReproP3VerifyCandidateRootDiagnostic(candidateRoot: String,
+    compositionRoot: String, policy: CkbReleasePathPolicy): String {
+    if (candidateRoot == "" || candidateRoot != candidateRoot.trimAscii() ||
+        !Path(candidateRoot).isAbsolute() || candidateRoot.contains("\\") ||
+        candidateRoot.contains("//") || candidateRoot.contains("/../") ||
+        candidateRoot.endsWith("/..") || candidateRoot.contains("/./") ||
+        candidateRoot.endsWith("/.")) {
+        return "p3_verify_candidate_root_invalid"
+    }
+    try {
+        let path = Path(candidateRoot)
+        let info = FileInfo(path)
+        if (info.isSymbolicLink() || !info.isDirectory() ||
+            canonicalize(path).toString() != candidateRoot) {
+            return "p3_verify_candidate_root_invalid"
+        }
+    } catch (_: Exception) {
+        return "p3_verify_candidate_root_invalid"
+    }
+    for (rawRoot in [compositionRoot, policy.worktreeRoot,
+        policy.productionStoreRoot, policy.userConfigRoot]) {
+        let root = ckbReproP3CanonicalProtectedRoot(rawRoot)
+        if (root != "" && (candidateRoot == root ||
+            candidateRoot.startsWith("${root}/") ||
+            root.startsWith("${candidateRoot}/"))) {
+            return "p3_verify_candidate_root_forbidden"
+        }
+    }
+    "ok"
+}
+
+private func ckbReproP3CanonicalProtectedRoot(root: String): String {
+    if (root == "" || !Path(root).isAbsolute()) { return "" }
+    if (!exists(Path(root))) { return root }
+    try { canonicalize(Path(root)).toString() }
+    catch (_: Exception) { "" }
+}
+
+func ckbReproP3FilesystemVerificationProvider(candidateRoot: String,
+    context: CkbPortablePathContext): CkbP3FilesystemVerificationInputProvider {
+    CkbP3FilesystemVerificationInputProvider(candidateRoot, context)
+}
+
 func runCkbReproP3ProductionComposition(args: Array<String>):
     CkbReproMainCliResult {
     let forwarded = ckbReproArgsWithoutCompositionManifest(args)
@@ -171,9 +214,25 @@ func runCkbReproP3ProductionComposition(args: Array<String>):
     let assembly = CkbReproP3ProductionAssembly()
     assembly.mode = options.mode
     assembly.runtime = runtime[1]
-    assembly.candidateStoreRoot = options.candidateRoot
     assembly.pathContext = pathContext[1].pathContext
     assembly.pathPolicy = pathContext[1].releasePathPolicy
+    if (options.mode == "verify") {
+        let rootDiagnostic = ckbReproP3VerifyCandidateRootDiagnostic(
+            options.candidateRoot, prepared.loaded.root,
+            pathContext[1].releasePathPolicy)
+        if (rootDiagnostic != "ok") {
+            return ckbReproP3CompositionFailure(rootDiagnostic,
+                prepared.json)
+        }
+        let provider = ckbReproP3FilesystemVerificationProvider(
+            options.candidateRoot, pathContext[1].pathContext)
+        if (!provider.logicalReady()) {
+            return ckbReproP3CompositionFailure(
+                "p3_verify_candidate_root_not_ready", prepared.json)
+        }
+        assembly.verificationProvider =
+            Some<CkbP3VerificationInputProvider>(provider)
+    }
     if (options.mode == "parity") {
         if (!ckbReproP3FrozenEndpointsValid(options, runtime[1])) {
             return ckbReproP3CompositionFailure(

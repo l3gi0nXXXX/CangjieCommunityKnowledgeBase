@@ -3,7 +3,7 @@ package cangjie_community_knowledge_base
 class CkbReproP3ProductionAssembly {
     var mode: String = ""
     var runtime: CkbRuntimeConfig = CkbRuntimeConfig()
-    var candidateStoreRoot: String = ""
+    var verificationProvider: ?CkbP3VerificationInputProvider = None
     var pathContext: CkbPortablePathContext = CkbPortablePathContext()
     var pathPolicy: CkbReleasePathPolicy = CkbReleasePathPolicy()
     var stdioSpec: CkbMcpStdioCommandSpec = CkbMcpStdioCommandSpec()
@@ -31,7 +31,7 @@ func executeCkbReproP3ProductionAssembly(args: Array<String>,
             assembly.pathPolicy)
     } else if (options.mode == "verify") {
         adapter = newCkbP3RuntimeSnapshotAdapter(options.mode,
-            Some(FileKnowledgeStore(assembly.candidateStoreRoot)),
+            assembly.verificationProvider,
             assembly.pathContext, options.endpoint, assembly.runtime,
             assembly.pathPolicy)
     } else {

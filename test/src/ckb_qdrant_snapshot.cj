@@ -858,20 +858,16 @@ public func newCkbP3RuntimeVectorBuildAdapter(
 }
 
 public func newCkbP3RuntimeSnapshotAdapter(mode: String,
-    candidateStore: ?FileKnowledgeStore, pathContext: CkbPortablePathContext,
+    verificationProvider: ?CkbP3VerificationInputProvider,
+    pathContext: CkbPortablePathContext,
     snapshotEndpoint: String, runtime: CkbRuntimeConfig,
     pathPolicy: CkbReleasePathPolicy): CkbP3CliAdapter {
     let transport = ckbNativeHttpAdapterConfigFromRuntime(runtime, true)
     let control = CkbQdrantSnapshotHttpExecutor(snapshotEndpoint,
         NativeHttpRequestExecutor(transport))
-    let provider: ?CkbP3VerificationInputProvider = match (candidateStore) {
-        case Some(store) => Some<CkbP3VerificationInputProvider>(
-            CkbStoreVerificationInputProvider(store, pathContext))
-        case None => None
-    }
     CkbP3ProductionAdapter(mode, None,
         Some<CkbQdrantSnapshotExecutor>(control), None,
-        provider, pathPolicy,
+        verificationProvider, pathPolicy,
         Some<CkbQdrantSnapshotFileExecutor>(
             CkbNativeQdrantSnapshotFileExecutor(snapshotEndpoint, transport)),
         None)
@@ -928,14 +924,14 @@ private func ckbP3CliAllowed(mode: String, arg: String): Bool {
     if (mode == "build") { return ["--candidate-root", "--environment-lock", "--output-proof"].contains(arg) }
     if (mode == "create") { return ["--endpoint", "--collection", "--logical-manifest", "--vector-proof", "--output-root"].contains(arg) }
     if (mode == "restore") { return ["--endpoint", "--target-collection", "--snapshot", "--manifest"].contains(arg) }
-    if (mode == "verify") { return ["--endpoint", "--collection", "--manifest", "--logical-manifest"].contains(arg) }
+    if (mode == "verify") { return ["--endpoint", "--collection", "--candidate-root", "--manifest", "--logical-manifest"].contains(arg) }
     ["--mode", "--manifest", "--logical-manifest", "--output", "--rest-endpoint", "--mcp-stdio-command", "--mcp-http-endpoint"].contains(arg)
 }
 private func ckbP3CliRequired(out: CkbP3CliOptions): Array<(String, String)> {
     if (out.mode == "build") { return [("--candidate-root", out.candidateRoot), ("--environment-lock", out.environmentLock), ("--output-proof", out.outputProof)] }
     if (out.mode == "create") { return [("--endpoint", out.endpoint), ("--collection", out.collection), ("--logical-manifest", out.logicalManifest), ("--vector-proof", out.vectorProof), ("--output-root", out.outputRoot)] }
     if (out.mode == "restore") { return [("--endpoint", out.endpoint), ("--target-collection", out.targetCollection), ("--snapshot", out.snapshot), ("--manifest", out.manifest)] }
-    if (out.mode == "verify") { return [("--endpoint", out.endpoint), ("--collection", out.collection), ("--manifest", out.manifest), ("--logical-manifest", out.logicalManifest)] }
+    if (out.mode == "verify") { return [("--endpoint", out.endpoint), ("--collection", out.collection), ("--candidate-root", out.candidateRoot), ("--manifest", out.manifest), ("--logical-manifest", out.logicalManifest)] }
     if (out.parityAction == "build") {
         return [("--mode", out.parityAction),
             ("--logical-manifest", out.logicalManifest),
