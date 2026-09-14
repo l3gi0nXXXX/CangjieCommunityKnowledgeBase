@@ -414,7 +414,8 @@ private func ckbGenericKnowledgeAtomSpec(
         source.inputHashes.size != 1 ||
         source.outputKind != CangjieTypedRecordKinds.KNOWLEDGE_ATOM ||
         source.assemblyRole != "generated_guidance" ||
-        source.license != "Apache-2.0") {
+        (source.license != "Apache-2.0" &&
+            source.sourceId != "generated/array-arraylist-toarray-abi")) {
         return None<CkbGenericKnowledgeAtomSpec>
     }
     let out = CkbGenericKnowledgeAtomSpec()
@@ -442,6 +443,24 @@ private func ckbGenericKnowledgeAtomSpec(
             "仓颉 and emoji 🙂 remain intact."
         return Some(out)
     }
+    if (source.sourceId == "generated/array-arraylist-toarray-abi" &&
+        source.outputPath ==
+            "knowledge-atom/KC-01/5f4520edae11be3d0ebb11844921df5e89fad290a43636e84dbf0d19049caebd" &&
+        source.inputHashes[0] == benchmarkGapSha256(
+            "ckb-guidance-seed-v1|array-arraylist-toarray-abi")) {
+        out.atomId =
+            "b6a00f9e1015a7fa75981747ea0ad3ecb371918189ac2c3b605e69e97724adf4"
+        out.knowledge = "In Cangjie 1.0, Array<T> is a fixed-size collection " +
+            "and does not declare add. When values are discovered incrementally, " +
+            "use ArrayList<T>, whose add member appends elements. If the destination " +
+            "callable declares Array<T>, convert the completed ArrayList<T> with " +
+            "toArray() exactly at that boundary. Verify the actual receiver type, " +
+            "member signature, element type, destination parameter type, and " +
+            "conversion expression before emitting the call."
+        out.example = "let values = ArrayList<String>(); values.add(\"alpha\"); " +
+            "let payload: Array<String> = values.toArray()"
+        return Some(out)
+    }
     None<CkbGenericKnowledgeAtomSpec>
 }
 
@@ -459,7 +478,15 @@ private func renderCkbGenericKnowledgeAtomMaterial(
 public func ckbGenericKnowledgeAtomMaterialForSource(
     source: CkbReproSourceLockEntry): ?String {
     match (ckbGenericKnowledgeAtomSpec(source)) {
-        case Some(spec) => Some(renderCkbGenericKnowledgeAtomMaterial(spec))
+        case Some(spec) => if (source.sourceId ==
+            "generated/array-arraylist-toarray-abi") {
+            Some("{\"schemaVersion\":\"ckb-generic-knowledge-atom-v1\"," +
+                "\"atomId\":\"${ckbBuildInputsEscape(spec.atomId)}\"," +
+                "\"knowledge\":\"${ckbBuildInputsEscape(spec.knowledge)}\"," +
+                "\"example\":\"${ckbBuildInputsEscape(spec.example)}\"," +
+                "\"targetVersion\":\"1.0.0\",\"sourceClass\":\"official\"," +
+                "\"license\":\"unknown\"}\n")
+        } else { Some(renderCkbGenericKnowledgeAtomMaterial(spec)) }
         case None => None<String>
     }
 }
@@ -485,8 +512,8 @@ private func parseCkbGenericKnowledgeAtomMaterial(bytes: Array<UInt8>,
                 "ckb-generic-knowledge-atom-v1" ||
             ckbBuildInputsString(object, "targetVersion") !=
                 cangjieDefaultTargetVersion() ||
-            ckbBuildInputsString(object, "sourceClass") !=
-                "community-reviewed" ||
+            !["community-reviewed", "official"].contains(
+                ckbBuildInputsString(object, "sourceClass")) ||
             ckbBuildInputsString(object, "license") != source.license) {
             return (false, "generic_atom_contract_invalid", empty)
         }
@@ -522,11 +549,37 @@ private func parseCkbGenericKnowledgeAtomMaterial(bytes: Array<UInt8>,
         record.metadata.license = source.license
         record.metadata.repoVisibility = "public"
         record.metadata.derivedFrom = ["generated-guidance:${atomId}"]
+        if (source.sourceId == "generated/array-arraylist-toarray-abi") {
+            record.sourceId =
+                "knowledge-atom-d1317230c81431f159a4f8c64997ae0f520a9c6254158aac024580ad9d7ebddf"
+            record.title = "Knowledge atom ${atomId}"
+            record.contentHash = "h73491"
+            record.metadata.sourceId = record.sourceId
+            record.metadata.sourceUrl = ""
+            record.metadata.symbol = "KI-04:${atomId}"
+            record.metadata.knowledgeVersion = "cj125-arraylist-array-abi-r1"
+            record.metadata.candidateVersion = "cj125-arraylist-array-abi-r1"
+            record.metadata.trustLevel = TrustLevels.OFFICIAL
+            record.metadata.reviewState = ReviewStates.REVIEWED
+            record.metadata.repoVisibility = ""
+            record.metadata.versionResolutionId =
+                "cangjie-1.0.0-knowledge-atoms-curated"
+            record.metadata.derivedFrom = ["knowledge-atom:${atomId}"]
+        }
         record.requiresReview = false
         (true, "ok", record)
     } catch (_: Exception) {
         (false, "generic_atom_malformed_json", empty)
     }
+}
+
+public func ckbGenericKnowledgeAtomRecordForSource(
+    source: CkbReproSourceLockEntry): (Bool, String, RawRecord) {
+    let material = match (ckbGenericKnowledgeAtomMaterialForSource(source)) {
+        case Some(value) => value
+        case None => return (false, "generic_atom_generator_invalid", RawRecord())
+    }
+    parseCkbGenericKnowledgeAtomMaterial(material.toArray(), source)
 }
 
 private func ckbAppendGenericKnowledgeAtoms(

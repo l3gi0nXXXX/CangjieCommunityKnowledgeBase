@@ -246,6 +246,9 @@ private func runCkbP8ProductionMainCli(args: Array<String>):
 
 public func ckbCliMain(args: Array<String>): Int64 {
     let cli = parseCli(args)
+    if (cli.command == "ckb-c125-public-build-input-export") {
+        return runCkbPublicBuildInputExportCli(args)
+    }
     if (cli.command == "cangjie-clean-candidate-build") {
         return runCkbCleanCandidateBuildCli(args)
     }
