@@ -1197,6 +1197,31 @@ public class CkbReproCliCompositionTest {
             "invalid_response_encoding")
         @Expect(parseCkbReproCliCompositionAuthority("{".toArray())[0]
             .diagnostic, "cli_composition_authority_field_contract_invalid")
+        let v2 = parseCkbReproEnvironmentLock(File.readFrom(Path(
+            "../reproducibility/manifests/environment-lock.json")))[1]
+        v2.schemaVersion = "ckb-repro-environment-v2"
+        v2.providerTransportMode =
+            "audited_local_compatibility_adapter_v1"
+        v2.providerTransportEndpoint = "http://127.0.0.1:18992"
+        v2.providerTransportEvidenceHash = cliCompositionHash(
+            "provider-transport-evidence")
+        v2.compositionManifestHash = cliCompositionHash("composition")
+        let v2Text = renderCkbReproEnvironmentLock(v2)
+        @Expect(parseCkbReproCliCompositionAuthority(v2Text.toArray())[0].ok,
+            true)
+        let missingTransportEvidence = v2Text.replace(
+            "\"providerTransportEvidenceHash\"",
+            "\"unknownTransportEvidenceHash\"")
+        @Expect(parseCkbReproCliCompositionAuthority(
+            missingTransportEvidence.toArray())[0].diagnostic,
+            "cli_composition_authority_field_contract_invalid")
+        let legacy = parseCkbReproEnvironmentLock(v2Text.toArray())[1]
+        legacy.schemaVersion = "ckb-repro-environment-v1"
+        legacy.providerTransportMode = ""
+        legacy.providerTransportEndpoint = ""
+        legacy.providerTransportEvidenceHash = ""
+        @Expect(parseCkbReproCliCompositionAuthority(
+            renderCkbReproEnvironmentLock(legacy).toArray())[0].ok, true)
         let root = cliCompositionRoot("p3-vector-build",
             validAuthority: false)
         try {

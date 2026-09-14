@@ -375,14 +375,25 @@ public func parseCkbReproCliCompositionAuthority(bytes: Array<UInt8>):
     }
     try {
         let root = JsonValue.fromStr(text).asObject()
-        if (root.size() != 41 ||
-            root.get("schemaVersion").getOrThrow().asString().getValue() !=
-                "ckb-repro-environment-v1") {
+        let schema = root.get("schemaVersion").getOrThrow()
+            .asString().getValue()
+        let expectedSize = if (schema == "ckb-repro-environment-v1") {
+            Int64(41)
+        } else if (schema == "ckb-repro-environment-v2") {
+            Int64(44)
+        } else { Int64(0) }
+        if (expectedSize == 0 || root.size() != expectedSize) {
             return (ckbCliCompositionFailure(
                 "cli_composition_authority_field_contract_invalid"), out)
         }
         for (field in ckbCliCompositionEnvironmentLockFields()) {
             _ = root.get(field).getOrThrow()
+        }
+        if (schema == "ckb-repro-environment-v2") {
+            for (field in ["providerTransportMode",
+                "providerTransportEndpoint", "providerTransportEvidenceHash"]) {
+                _ = root.get(field).getOrThrow()
+            }
         }
         out.manifestPath = root.get("compositionManifestPath").getOrThrow()
             .asString().getValue()
