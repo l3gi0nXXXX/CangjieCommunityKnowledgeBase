@@ -17,7 +17,8 @@ private class P2RealP3VectorBackend <: CkbPortableVectorBuildBackend {
     public func stagedRebuild(collection: String): CkbPortableVectorBuildEvidence {
         let evidence = CkbPortableVectorBuildEvidence()
         evidence.ready = true; evidence.diagnostic = "ok"
-        evidence.collection = collection; evidence.count = 7817
+        evidence.collection = collection
+        evidence.count = ckbReproReleaseRecordCount()
         evidence.dimension = 1024; evidence.distance = "Cosine"
         evidence.payloadCanonicalHash = benchmarkGapSha256("real-payload")
         evidence.machinePathCount = 0; evidence

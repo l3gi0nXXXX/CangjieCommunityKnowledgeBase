@@ -11,13 +11,19 @@ private class P3FakeSnapshotExecutor <: CkbQdrantSnapshotExecutor {
     public var existingTarget: Bool = false
     public var failRestore: Bool = false
     public var snapshotBytes: Array<UInt8> = [0xff, 0x00, 0xfe, 0x41]
+    public var rootStatus: Int64 = 200
+    public var rootBytes: Array<UInt8> =
+        "{\"title\":\"Qdrant 仓颉🙂\",\"version\":\"1.18.0\",\"commit\":\"fixture\"}".toArray()
     public init() {}
 
     public func execute(request: CkbQdrantSnapshotRequest):
         CkbQdrantSnapshotResponse {
         this.requests.add(request)
         let out = CkbQdrantSnapshotResponse()
-        if (request.method == "GET" &&
+        if (request.method == "GET" && request.path == "/") {
+            out.statusCode = this.rootStatus
+            out.bodyBytes = this.rootBytes.clone()
+        } else if (request.method == "GET" &&
             request.path == "/collections/target") {
             out.statusCode = if (this.existingTarget) { 200 } else { 404 }
             out.bodyBytes = "{\"result\":{\"status\":\"green\"}}".toArray()
@@ -60,13 +66,13 @@ public class CkbQdrantSnapshotTest {
         @Expect(downloaded.bytes, executor.snapshotBytes)
         @Expect(executor.requests[1].method, "GET")
         let parsedStatus = parseCkbQdrantRestoredStatus(
-            ("{\"result\":{\"status\":\"green\",\"points_count\":7817," +
+            ("{\"result\":{\"status\":\"green\",\"points_count\":7818," +
             "\"config\":{\"params\":{\"vectors\":{\"size\":1024," +
             "\"distance\":\"Cosine\"}}}}}").toArray(),
             "portable-v1", p3Hash("payload"))
         @Expect(parsedStatus[0].ok, true)
         @Expect(parsedStatus[1].state, "green")
-        @Expect(parsedStatus[1].count, 7817)
+        @Expect(parsedStatus[1].count, ckbReproReleaseRecordCount())
         @Expect(parsedStatus[1].dimension, 1024)
         let manifest = p3Manifest(downloaded.sha256)
         let built = buildCkbQdrantSnapshotManifest(manifest)
@@ -82,12 +88,12 @@ public class CkbQdrantSnapshotTest {
     @TestCase
     public func p3Bnd01CountsDimensionsUnicodeAndBinaryAreFailClosed(): Unit {
         let valid = p3Manifest(p3Hash("snapshot"))
-        for (count in [Int64(7977), Int64(7979)]) {
+        for (count in [Int64(7817), Int64(7819)]) {
             valid.points = count
             @Expect(buildCkbQdrantSnapshotManifest(valid).diagnostic,
                 "qdrant_snapshot_points_mismatch")
         }
-        valid.points = 7817
+        valid.points = ckbReproReleaseRecordCount()
         for (dimension in [Int64(0), Int64(1023), Int64(1025)]) {
             valid.dimension = dimension
             @Expect(buildCkbQdrantSnapshotManifest(valid).diagnostic,
@@ -123,8 +129,10 @@ public class CkbQdrantSnapshotTest {
             "target", bytes, manifest, executor)
         @Expect(restored.ok, true)
         @Expect(executor.requests[0].method, "GET")
-        @Expect(executor.requests[1].method, "POST")
-        @Expect(executor.requests[1].bodyBytes, bytes)
+        @Expect(executor.requests[0].path, "/")
+        @Expect(executor.requests[1].path, "/collections/target")
+        @Expect(executor.requests[2].method, "POST")
+        @Expect(executor.requests[2].bodyBytes, bytes)
         let status = p3Status("target")
         let verified = verifyRestoredCkbQdrantSnapshot(
             status, manifest, p3LogicalManifest(), p3PathInput(),
@@ -146,8 +154,10 @@ public class CkbQdrantSnapshotTest {
             "target", "snapshot".toArray(), manifest, executor).diagnostic,
             "qdrant_snapshot_target_exists")
         let minor = p3Manifest(p3Hash("snapshot"))
-        minor.qdrantMinorVersion = "1.15"
-        @Expect(buildCkbQdrantSnapshotManifest(minor).diagnostic,
+        minor.qdrantMinorVersion = "1.19"
+        @Expect(buildCkbQdrantSnapshotManifest(minor).ok, true)
+        @Expect(validateCkbQdrantSnapshotRuntimeVersion(
+            minor, executor).diagnostic,
             "qdrant_snapshot_minor_version_mismatch")
         @Expect(parseCkbQdrantSnapshotManifest(
             "{\"schemaVersion\":".toArray())[0].diagnostic,
@@ -163,7 +173,7 @@ public class CkbQdrantSnapshotTest {
         proof.qdrantImageDigest = p3Hash("qdrant")
         proof.embeddingProvider = "deterministic"
         proof.embeddingModel = "ckb-repro-v1"
-        proof.count = 7817
+        proof.count = ckbReproReleaseRecordCount()
         proof.dimension = 1024
         proof.distance = "Cosine"
         proof.payloadCanonicalHash = p3Hash("payload")
@@ -172,7 +182,8 @@ public class CkbQdrantSnapshotTest {
         File.writeTo(validPath, renderCkbPortableVectorProof(proof).toArray())
         @Expect(parseCkbPortableVectorProofFile(validPath.toString())[0].ok, true)
         let tampered = renderCkbPortableVectorProof(proof).replace(
-            "\"count\":7817", "\"count\":7977")
+            "\"count\":${ckbReproReleaseRecordCount()}",
+            "\"count\":7977")
         let tamperedPath = root.join("tampered.json")
         File.writeTo(tamperedPath, tampered.toArray())
         @Expect(parseCkbPortableVectorProofFile(
@@ -183,6 +194,31 @@ public class CkbQdrantSnapshotTest {
             root.join("invalid.json").toString())[0].diagnostic,
             "invalid_response_encoding")
         remove(root, recursive: true)
+    }
+
+    @TestCase
+    public func p3C125RuntimeVersionIsObservedAndInvalidResponsesFailClosed(): Unit {
+        let executor = P3FakeSnapshotExecutor()
+        let observed = readCkbQdrantRuntimeVersion(executor)
+        @Expect(observed.ok, true)
+        @Expect(observed.fullVersion, "1.18.0")
+        @Expect(observed.minorVersion, "1.18")
+
+        executor.rootBytes = "{\"title\":\"Qdrant\",\"commit\":\"fixture\"}".toArray()
+        @Expect(readCkbQdrantRuntimeVersion(executor).diagnostic,
+            "qdrant_runtime_version_response_invalid")
+        executor.rootBytes = "{\"title\":".toArray()
+        @Expect(readCkbQdrantRuntimeVersion(executor).diagnostic,
+            "qdrant_runtime_version_response_invalid")
+        executor.rootBytes = [UInt8(0xff), UInt8(0xfe)]
+        @Expect(readCkbQdrantRuntimeVersion(executor).diagnostic,
+            "invalid_response_encoding")
+        executor.rootBytes = Array<UInt8>(4097, repeat: UInt8(0x41))
+        @Expect(readCkbQdrantRuntimeVersion(executor).diagnostic,
+            "qdrant_runtime_version_response_invalid")
+        executor.rootStatus = 503
+        @Expect(readCkbQdrantRuntimeVersion(executor).diagnostic,
+            "qdrant_runtime_version_unavailable")
     }
 
     @TestCase
@@ -271,11 +307,11 @@ private func p3Manifest(snapshotHash: String): CkbQdrantSnapshotManifest {
     let value = CkbQdrantSnapshotManifest()
     value.schemaVersion = "ckb-qdrant-snapshot-v1"
     value.imageDigest = p3Hash("image")
-    value.qdrantMinorVersion = "1.14"
+    value.qdrantMinorVersion = "1.18"
     value.collection = "portable-v1"
     value.distance = "Cosine"
     value.dimension = 1024
-    value.points = 7817
+    value.points = ckbReproReleaseRecordCount()
     value.snapshotSha256 = snapshotHash
     value.logicalManifestHash = p3Hash("logical")
     value.vectorProofHash = p3Hash("vector")
@@ -288,7 +324,7 @@ private func p3LogicalManifest(): CkbLogicalSnapshotManifest {
     value.manifestHash = p3Hash("logical")
     value.p3VectorProofHash = p3Hash("vector")
     value.vectorCollection = "portable-v1"
-    value.vectorCount = 7817
+    value.vectorCount = ckbReproReleaseRecordCount()
     value.vectorDimension = 1024
     value
 }
@@ -303,7 +339,7 @@ private func p3ReleaseLogicalManifest(): CkbLogicalSnapshotManifest {
     value.p3VectorProofHash = p3Hash("vector")
     value.vectorState = EmbeddingProviderState.READY
     value.vectorCollection = "portable-v1"
-    value.vectorCount = 7817
+    value.vectorCount = ckbReproReleaseRecordCount()
     value.vectorDimension = 1024
     value.rawCount = 1
     value.normalizedCount = 1
@@ -327,7 +363,7 @@ private func p3Status(collection: String): CkbQdrantRestoredStatus {
     let value = CkbQdrantRestoredStatus()
     value.state = "green"
     value.collection = collection
-    value.count = 7817
+    value.count = ckbReproReleaseRecordCount()
     value.dimension = 1024
     value.distance = "Cosine"
     value.payloadCanonicalHash = p3Hash("payload")

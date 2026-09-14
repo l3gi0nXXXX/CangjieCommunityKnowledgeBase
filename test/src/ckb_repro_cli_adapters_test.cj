@@ -54,7 +54,11 @@ private class P234SnapshotDependency <: CkbQdrantSnapshotExecutor {
     public var restored: Bool = false
     public func execute(request: CkbQdrantSnapshotRequest): CkbQdrantSnapshotResponse {
         let out = CkbQdrantSnapshotResponse()
-        if (request.method == "GET") { out.statusCode = 404 }
+        if (request.method == "GET" && request.path == "/") {
+            out.statusCode = 200
+            out.bodyBytes =
+                "{\"title\":\"Qdrant\",\"version\":\"1.18.0\",\"commit\":\"fixture\"}".toArray()
+        } else if (request.method == "GET") { out.statusCode = 404 }
         else { this.restored = true; out.statusCode = 200 }
         out
     }
@@ -66,9 +70,14 @@ private class P3SVCandidateRootSnapshotDependency <:
         CkbQdrantSnapshotResponse {
         let out = CkbQdrantSnapshotResponse()
         out.statusCode = 200
-        out.bodyBytes = ("{\"result\":{\"status\":\"green\"," +
-            "\"points_count\":7817,\"config\":{\"params\":{\"vectors\":{" +
+        out.bodyBytes = if (request.path == "/") {
+            "{\"title\":\"Qdrant\",\"version\":\"1.18.0\",\"commit\":\"fixture\"}".toArray()
+        } else {
+            ("{\"result\":{\"status\":\"green\"," +
+            "\"points_count\":${ckbReproReleaseRecordCount()}," +
+            "\"config\":{\"params\":{\"vectors\":{" +
             "\"size\":1024,\"distance\":\"Cosine\"}}}}}").toArray()
+        }
         out
     }
 }
@@ -451,7 +460,7 @@ public class CkbReproCliAdaptersTest {
         let manifest = CkbQdrantSnapshotManifest()
         manifest.schemaVersion = "ckb-qdrant-snapshot-v1"
         manifest.imageDigest = p234Hash("image")
-        manifest.qdrantMinorVersion = "1.14"
+        manifest.qdrantMinorVersion = "1.18"
         manifest.collection = logical.vectorCollection
         manifest.distance = "Cosine"
         manifest.dimension = logical.vectorDimension
@@ -516,7 +525,8 @@ public class CkbReproCliAdaptersTest {
         let bytes: Array<UInt8> = [0xff, 0x00, 0xfe, 0x41]
         let manifest = CkbQdrantSnapshotManifest()
         manifest.schemaVersion = "ckb-qdrant-snapshot-v1"
-        manifest.imageDigest = p234Hash("image"); manifest.qdrantMinorVersion = "1.14"
+        manifest.imageDigest = p234Hash("image")
+        manifest.qdrantMinorVersion = "1.18"
         manifest.collection = "source"; manifest.distance = "Cosine"
         manifest.dimension = 1024
         manifest.points = ckbReproReleaseRecordCount()

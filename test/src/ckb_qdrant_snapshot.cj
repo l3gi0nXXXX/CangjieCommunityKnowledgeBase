@@ -59,6 +59,14 @@ public class CkbQdrantSnapshotResponse {
     public init() {}
 }
 
+public class CkbQdrantRuntimeVersionResult {
+    public var ok: Bool = false
+    public var diagnostic: String = "qdrant_runtime_version_not_read"
+    public var fullVersion: String = ""
+    public var minorVersion: String = ""
+    public init() {}
+}
+
 public interface CkbQdrantSnapshotExecutor {
     func execute(request: CkbQdrantSnapshotRequest):
         CkbQdrantSnapshotResponse
@@ -621,6 +629,10 @@ public class CkbP3ProductionAdapter <: CkbP3CliAdapter {
             logical[1].p3VectorProofHash != vector[1].vectorProofHash) {
             out.diagnostic = "qdrant_snapshot_identity_mismatch"; return out
         }
+        let runtimeVersion = readCkbQdrantRuntimeVersion(snapshotExecutor)
+        if (!runtimeVersion.ok) {
+            out.diagnostic = runtimeVersion.diagnostic; return out
+        }
         let identity = CkbQdrantSnapshotIdentity(); identity.collection = options.collection
         identity.logicalManifestHash = logical[1].manifestHash
         identity.vectorProofHash = vector[1].vectorProofHash
@@ -649,7 +661,7 @@ public class CkbP3ProductionAdapter <: CkbP3CliAdapter {
                 let manifest = CkbQdrantSnapshotManifest()
                 manifest.schemaVersion = "ckb-qdrant-snapshot-v1"
                 manifest.imageDigest = vector[1].qdrantImageDigest
-                manifest.qdrantMinorVersion = "1.14"
+                manifest.qdrantMinorVersion = runtimeVersion.minorVersion
                 manifest.collection = options.collection
                 manifest.distance = vector[1].distance
                 manifest.dimension = vector[1].dimension
@@ -689,7 +701,8 @@ public class CkbP3ProductionAdapter <: CkbP3CliAdapter {
         let manifest = CkbQdrantSnapshotManifest()
         manifest.schemaVersion = "ckb-qdrant-snapshot-v1"
         manifest.imageDigest = vector[1].qdrantImageDigest
-        manifest.qdrantMinorVersion = "1.14"; manifest.collection = options.collection
+        manifest.qdrantMinorVersion = runtimeVersion.minorVersion
+        manifest.collection = options.collection
         manifest.distance = vector[1].distance; manifest.dimension = vector[1].dimension
         manifest.points = vector[1].count; manifest.snapshotSha256 = downloaded.sha256
         manifest.logicalManifestHash = logical[1].manifestHash
@@ -741,6 +754,11 @@ public class CkbP3ProductionAdapter <: CkbP3CliAdapter {
         if (!manifest[0].ok) { out.diagnostic = manifest[0].diagnostic; return out }
         let logical = ckbP3LoadLogicalManifest(options.logicalManifest)
         if (!logical[0].ok) { out.diagnostic = logical[0].diagnostic; return out }
+        let runtimeVersion = validateCkbQdrantSnapshotRuntimeVersion(
+            manifest[1], snapshotExecutor)
+        if (!runtimeVersion.ok) {
+            out.diagnostic = runtimeVersion.diagnostic; return out
+        }
         let request = CkbQdrantSnapshotRequest(); request.method = "GET"
         request.path = "/collections/${options.collection}"
         let response = snapshotExecutor.execute(request)
@@ -1406,6 +1424,11 @@ public func restoreCkbQdrantSnapshot(targetCollection: String,
         result.diagnostic = "qdrant_snapshot_hash_mismatch"
         return result
     }
+    let runtimeVersion = validateCkbQdrantSnapshotRuntimeVersion(
+        manifest, executor)
+    if (!runtimeVersion.ok) {
+        result.diagnostic = runtimeVersion.diagnostic; return result
+    }
     let statusRequest = CkbQdrantSnapshotRequest()
     statusRequest.method = "GET"
     statusRequest.path = "/collections/${targetCollection}"
@@ -1446,6 +1469,11 @@ public func restoreCkbQdrantSnapshotFromFile(targetCollection: String,
     if (!identity.ok) { result.diagnostic = identity.diagnostic; return result }
     if (identity.sha256 != manifest.snapshotSha256) {
         result.diagnostic = "qdrant_snapshot_hash_mismatch"; return result
+    }
+    let runtimeVersion = validateCkbQdrantSnapshotRuntimeVersion(
+        manifest, controlExecutor)
+    if (!runtimeVersion.ok) {
+        result.diagnostic = runtimeVersion.diagnostic; return result
     }
     let statusRequest = CkbQdrantSnapshotRequest()
     statusRequest.method = "GET"
@@ -1527,7 +1555,7 @@ private func ckbQdrantSnapshotValidateStructure(
         manifest.distance.toAsciiLower() != "cosine") {
         return ckbQdrantSnapshotFailure("qdrant_snapshot_identity_invalid")
     }
-    if (manifest.qdrantMinorVersion != "1.14") {
+    if (!ckbQdrantMinorVersionValid(manifest.qdrantMinorVersion)) {
         return ckbQdrantSnapshotFailure(
             "qdrant_snapshot_minor_version_mismatch")
     }
@@ -1545,6 +1573,92 @@ private func ckbQdrantSnapshotValidateStructure(
         }
     }
     ckbQdrantSnapshotSuccess()
+}
+
+public func readCkbQdrantRuntimeVersion(
+    executor: CkbQdrantSnapshotExecutor): CkbQdrantRuntimeVersionResult {
+    let result = CkbQdrantRuntimeVersionResult()
+    let request = CkbQdrantSnapshotRequest()
+    request.method = "GET"; request.path = "/"
+    let response = executor.execute(request)
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+        result.diagnostic = "qdrant_runtime_version_unavailable"
+        return result
+    }
+    if (response.bodyBytes.size == 0 || response.bodyBytes.size > 4096) {
+        result.diagnostic = "qdrant_runtime_version_response_invalid"
+        return result
+    }
+    let text = try { String.fromUtf8(response.bodyBytes) }
+        catch (_: Exception) {
+            result.diagnostic = "invalid_response_encoding"; return result
+        }
+    try {
+        let object = JsonValue.fromStr(text).asObject()
+        if (object.size() != 3) {
+            result.diagnostic = "qdrant_runtime_version_response_invalid"
+            return result
+        }
+        let title = object.get("title").getOrThrow().asString().getValue()
+        let commit = object.get("commit").getOrThrow().asString().getValue()
+        let version = object.get("version").getOrThrow().asString().getValue()
+        if (title == "" || commit == "") {
+            result.diagnostic = "qdrant_runtime_version_response_invalid"
+            return result
+        }
+        let minor = ckbQdrantMinorVersionFromFull(version)
+        if (minor == "") {
+            result.diagnostic = "qdrant_runtime_version_response_invalid"
+            return result
+        }
+        result.fullVersion = version; result.minorVersion = minor
+        result.ok = true; result.diagnostic = "ok"
+    } catch (_: Exception) {
+        result.diagnostic = "qdrant_runtime_version_response_invalid"
+    }
+    result
+}
+
+public func validateCkbQdrantSnapshotRuntimeVersion(
+    manifest: CkbQdrantSnapshotManifest,
+    executor: CkbQdrantSnapshotExecutor): CkbQdrantSnapshotContract {
+    let runtime = readCkbQdrantRuntimeVersion(executor)
+    if (!runtime.ok) { return ckbQdrantSnapshotFailure(runtime.diagnostic) }
+    if (manifest.qdrantMinorVersion != runtime.minorVersion) {
+        return ckbQdrantSnapshotFailure(
+            "qdrant_snapshot_minor_version_mismatch")
+    }
+    ckbQdrantSnapshotSuccess()
+}
+
+private func ckbQdrantMinorVersionFromFull(value: String): String {
+    if (value == "" || value.size > 32 || value.trimAscii() != value) {
+        return ""
+    }
+    let parts = value.split(".")
+    if (parts.size != 3) { return "" }
+    for (part in parts) {
+        if (part == "" || part.size > 8) { return "" }
+        for (rune in part.runes()) {
+            if (rune < r'0' || rune > r'9') { return "" }
+        }
+    }
+    "${parts[0]}.${parts[1]}"
+}
+
+private func ckbQdrantMinorVersionValid(value: String): Bool {
+    if (value == "" || value.size > 17 || value.trimAscii() != value) {
+        return false
+    }
+    let parts = value.split(".")
+    if (parts.size != 2) { return false }
+    for (part in parts) {
+        if (part == "" || part.size > 8) { return false }
+        for (rune in part.runes()) {
+            if (rune < r'0' || rune > r'9') { return false }
+        }
+    }
+    true
 }
 
 private func ckbQdrantSnapshotManifestBody(

@@ -3,7 +3,7 @@ package cangjie_community_knowledge_base_test
 import std.collection.ArrayList
 import std.sort.*
 
-public func ckbReproReleaseRecordCount(): Int64 { 7817 }
+public func ckbReproReleaseRecordCount(): Int64 { 7818 }
 
 public class CkbPortableVectorBuildOptions {
     public var candidateVersion: String = ""

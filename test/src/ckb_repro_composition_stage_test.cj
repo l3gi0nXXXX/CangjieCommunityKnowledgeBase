@@ -607,14 +607,14 @@ public class CkbReproCompositionStageTest {
         logical.manifestHash = hash
         logical.p3VectorProofHash = vector
         logical.vectorCollection = "portable-v1"
-        logical.vectorCount = 7817
+        logical.vectorCount = ckbReproReleaseRecordCount()
         logical.vectorDimension = 1024
         logical.portableKnowledgeVersion = "knowledge-v1"
         let qdrant = CkbQdrantSnapshotManifest()
         qdrant.logicalManifestHash = hash
         qdrant.vectorProofHash = vector
         qdrant.collection = "portable-v1"
-        qdrant.points = 7817
+        qdrant.points = ckbReproReleaseRecordCount()
         qdrant.dimension = 1024
         let parity = CkbRetrievalParityManifest()
         parity.logicalManifestHash = hash

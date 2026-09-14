@@ -7,7 +7,7 @@ import std.unittest.testmacro.*
 private class P3FakeVectorBuildBackend <: CkbPortableVectorBuildBackend {
     public var existing: Bool = false
     public var failRebuild: Bool = false
-    public var count: Int64 = 7817
+    public var count: Int64 = 7818
     public var dimension: Int64 = 1024
     public var distance: String = "Cosine"
     public var machinePathCount: Int64 = 0
@@ -48,7 +48,11 @@ private class P3VectorSnapshotExecutor <: CkbQdrantSnapshotExecutor {
     public func execute(request: CkbQdrantSnapshotRequest):
         CkbQdrantSnapshotResponse {
         let out = CkbQdrantSnapshotResponse()
-        if (request.method == "POST" && request.path.endsWith("/snapshots")) {
+        if (request.method == "GET" && request.path == "/") {
+            out.statusCode = 200
+            out.bodyBytes =
+                "{\"title\":\"Qdrant\",\"version\":\"1.18.0\",\"commit\":\"fixture\"}".toArray()
+        } else if (request.method == "POST" && request.path.endsWith("/snapshots")) {
             out.statusCode = 200
             out.bodyBytes =
                 "{\"result\":{\"name\":\"portable.snapshot\"}}".toArray()
@@ -76,7 +80,7 @@ public class CkbPortableVectorBuildTest {
         let result = buildCkbPortableReferenceVectors(
             p3VectorOptions(), p3BuildProof(), p3Environment(), backend)
         @Expect(result.ready, true)
-        @Expect(result.proof.count, 7817)
+        @Expect(result.proof.count, ckbReproReleaseRecordCount())
         @Expect(result.proof.dimension, 1024)
         @Expect(result.proof.distance, "Cosine")
         @Expect(result.proof.vectorProofHash.startsWith("sha256:"), true)
@@ -96,7 +100,7 @@ public class CkbPortableVectorBuildTest {
         let manifest = CkbQdrantSnapshotManifest()
         manifest.schemaVersion = "ckb-qdrant-snapshot-v1"
         manifest.imageDigest = result.proof.qdrantImageDigest
-        manifest.qdrantMinorVersion = "1.14"
+        manifest.qdrantMinorVersion = "1.18"
         manifest.collection = result.proof.collection
         manifest.distance = result.proof.distance
         manifest.dimension = result.proof.dimension
@@ -144,7 +148,7 @@ public class CkbPortableVectorBuildTest {
             p3VectorOptions(), p3BuildProof(), p3Environment(),
             backend).diagnostic, "portable_vector_count_mismatch")
         @Expect(backend.deleted, 1)
-        backend.count = 7817
+        backend.count = ckbReproReleaseRecordCount()
         backend.machinePathCount = 1
         @Expect(buildCkbPortableReferenceVectors(
             p3VectorOptions(), p3BuildProof(), p3Environment(),
@@ -230,20 +234,20 @@ public class CkbPortableVectorBuildTest {
         metadata.vectorState = EmbeddingProviderState.READY
         metadata.vectorCollection = snapshot.vectorActiveCollection
         metadata.vectorActiveCollection = snapshot.vectorActiveCollection
-        metadata.vectorIndexCount = 7817
+        metadata.vectorIndexCount = ckbReproReleaseRecordCount()
         metadata.vectorDimension = 1024
         @Expect(validateCkbPortableVectorCandidateBinding(snapshot, metadata,
-            "portable-v1", "portable-vector", 7817, 1024).ok, true)
+            "portable-v1", "portable-vector", ckbReproReleaseRecordCount(), 1024).ok, true)
 
         metadata.vectorState = EmbeddingProviderState.DEGRADED
         @Expect(validateCkbPortableVectorCandidateBinding(snapshot, metadata,
-            "portable-v1", "portable-vector", 7817, 1024).diagnostic,
+            "portable-v1", "portable-vector", ckbReproReleaseRecordCount(), 1024).diagnostic,
             "portable_vector_candidate_binding_invalid")
         metadata.vectorState = EmbeddingProviderState.READY
         @Expect(validateCkbPortableVectorCandidateBinding(snapshot, metadata,
-            "portable-v1", "other", 7817, 1024).ok, false)
+            "portable-v1", "other", ckbReproReleaseRecordCount(), 1024).ok, false)
         @Expect(validateCkbPortableVectorCandidateBinding(snapshot, metadata,
-            "other-version", "portable-vector", 7817, 1024).ok, false)
+            "other-version", "portable-vector", ckbReproReleaseRecordCount(), 1024).ok, false)
     }
 }
 

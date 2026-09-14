@@ -201,7 +201,7 @@ private func p3RuntimeSnapshotManifest(hash: String): CkbQdrantSnapshotManifest 
     let out = CkbQdrantSnapshotManifest()
     out.schemaVersion = "ckb-qdrant-snapshot-v1"
     out.imageDigest = benchmarkGapSha256("image")
-    out.qdrantMinorVersion = "1.14"; out.collection = "portable-v1"
+    out.qdrantMinorVersion = "1.18"; out.collection = "portable-v1"
     out.distance = "Cosine"; out.dimension = 1024
     out.points = ckbReproReleaseRecordCount()
     out.snapshotSha256 = hash
