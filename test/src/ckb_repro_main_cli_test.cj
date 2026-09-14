@@ -48,6 +48,11 @@ private class P0MainCliAdapter <: CkbReproMainCliAdapter {
         this.calls.add("environment-plan:${args[0]}")
         CkbReproMainCliResult(true, 0, "environment plan human\n")
     }
+    public func runObservedEnvironmentFreeze(args: Array<String>):
+        CkbReproMainCliResult {
+        this.calls.add("observed-environment:${args[0]}")
+        CkbReproMainCliResult(true, 0, "observed environment human\n")
+    }
     public func runAttestationAuthorityFreeze(args: Array<String>):
         CkbReproMainCliResult {
         this.calls.add("attestation:${args[0]}")
@@ -226,6 +231,7 @@ public class CkbReproMainCliTest {
         for (command in ["ckb-portable-vector-build", "ckb-qdrant-snapshot",
             "ckb-retrieval-parity", "ckb-repro-build", "ckb-repro-promote",
             "ckb-repro-verify", "ckb-repro-environment-plan",
+            "ckb-repro-observed-environment-freeze",
             "ckb-repro-composition-stage",
             "ckb-repro-attestation-authority-freeze",
             "ckb-repro-composition-seal"]) {
@@ -237,6 +243,7 @@ public class CkbReproMainCliTest {
             "p3:ckb-retrieval-parity", "p4:ckb-repro-build",
             "p4:ckb-repro-promote", "p8:ckb-repro-verify",
             "environment-plan:ckb-repro-environment-plan",
+            "observed-environment:ckb-repro-observed-environment-freeze",
             "stage:ckb-repro-composition-stage",
             "attestation:ckb-repro-attestation-authority-freeze",
             "composition:ckb-repro-composition-seal"])
@@ -294,6 +301,7 @@ public class CkbReproMainCliTest {
             "ckb-qdrant-snapshot", "ckb-retrieval-parity",
             "ckb-repro-build", "ckb-repro-promote", "ckb-repro-verify",
             "ckb-repro-environment-plan",
+            "ckb-repro-observed-environment-freeze",
             "ckb-repro-attestation-authority-freeze",
             "ckb-repro-composition-seal"]) {
             let human = runCkbReproMainCli(command, [command])

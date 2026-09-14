@@ -423,6 +423,31 @@ public class CkbReproEnvironmentPlanExecution {
     public init() {}
 }
 
+public class CkbReproObservedEnvironmentFreezeOptions {
+    public var environmentPlanPath: String = ""
+    public var compositionManifestPath: String = ""
+    public var attestationAuthorityPath: String = ""
+    public var repositoryRoot: String = ""
+    public var outputPath: String = ""
+    public var json: Bool = false
+    public var diagnostic: String = "not_parsed"
+    public init() {}
+}
+
+public class CkbReproObservedEnvironmentFreezeExecution {
+    public var ok: Bool = false
+    public var exitCode: Int64 = 2
+    public var diagnostic: String = "not_run"
+    public var output: String = ""
+    public var observedEnvironmentHash: String = ""
+    public var observedEnvironmentProjectionHash: String = ""
+    public var probeCalls: Int64 = 0
+    public var providerCalls: Int64 = 0
+    public var modelCalls: Int64 = 0
+    public var runnerCalls: Int64 = 0
+    public init() {}
+}
+
 public func parseCkbReproEnvironmentPlanOptions(args: Array<String>):
     CkbReproEnvironmentPlanOptions {
     let out = CkbReproEnvironmentPlanOptions()
@@ -598,6 +623,233 @@ private func p6RunCkbReproEnvironmentPlan(
     } else {
         "CKB environment plan written. hash=${out.environmentPlanHash} " +
         "probeCalls=1 providerCalls=0 modelCalls=0 runnerCalls=0\n"
+    }
+    out
+}
+
+public func parseCkbReproObservedEnvironmentFreezeOptions(
+    args: Array<String>): CkbReproObservedEnvironmentFreezeOptions {
+    let out = CkbReproObservedEnvironmentFreezeOptions()
+    if (args.size == 0 ||
+        args[0] != "ckb-repro-observed-environment-freeze") {
+        out.diagnostic = "observed_environment_command_required"; return out
+    }
+    let seen = HashSet<String>(); var index: Int64 = 1
+    while (index < args.size) {
+        let name = args[index]
+        if (name == "--json") {
+            if (seen.contains(name)) {
+                out.diagnostic = "duplicate_argument:${name}"; return out
+            }
+            seen.add(name); out.json = true; index += 1; continue
+        }
+        if (name != "--environment-plan" &&
+            name != "--composition-manifest" &&
+            name != "--attestation-authority" &&
+            name != "--repository-root" && name != "--output") {
+            out.diagnostic = "unknown_argument:${name}"; return out
+        }
+        if (seen.contains(name)) {
+            out.diagnostic = "duplicate_argument:${name}"; return out
+        }
+        if (index + 1 >= args.size || args[index + 1].startsWith("--")) {
+            out.diagnostic = "missing_argument_value:${name}"; return out
+        }
+        seen.add(name); let value = args[index + 1]
+        if (name == "--environment-plan") {
+            out.environmentPlanPath = value
+        } else if (name == "--composition-manifest") {
+            out.compositionManifestPath = value
+        } else if (name == "--attestation-authority") {
+            out.attestationAuthorityPath = value
+        } else if (name == "--repository-root") {
+            out.repositoryRoot = value
+        } else { out.outputPath = value }
+        index += 2
+    }
+    out.diagnostic = validateCkbReproObservedEnvironmentFreezeOptions(out)
+    out
+}
+
+public func validateCkbReproObservedEnvironmentFreezeOptions(
+    options: CkbReproObservedEnvironmentFreezeOptions): String {
+    if (!p6EnvironmentPlanCanonicalFile(options.environmentPlanPath,
+            128 * 1024)) {
+        return "observed_environment_plan_invalid"
+    }
+    if (!p6EnvironmentPlanCanonicalFile(options.compositionManifestPath,
+            64 * 1024)) {
+        return "observed_environment_composition_invalid"
+    }
+    if (!p6EnvironmentPlanCanonicalFile(options.attestationAuthorityPath,
+            64 * 1024)) {
+        return "observed_environment_authority_invalid"
+    }
+    if (!p6EnvironmentPlanCanonicalDirectory(options.repositoryRoot)) {
+        return "observed_environment_repository_invalid"
+    }
+    if (!p6EnvironmentPlanOutputPathValid(options.outputPath) ||
+        exists(Path(options.outputPath)) ||
+        options.outputPath.startsWith("${options.repositoryRoot}/")) {
+        return "observed_environment_output_invalid"
+    }
+    "ok"
+}
+
+public func runCkbReproObservedEnvironmentFreezeCli(args: Array<String>):
+    CkbReproObservedEnvironmentFreezeExecution {
+    let options = parseCkbReproObservedEnvironmentFreezeOptions(args)
+    if (options.diagnostic != "ok") {
+        return p6ObservedEnvironmentFailure(options.diagnostic,
+            options.json || args.contains("--json"), 2, 0)
+    }
+    p6RunCkbReproObservedEnvironmentFreeze(options,
+        CkbReproFilesystemEnvironmentProbe(
+            repositoryRootOverride: options.repositoryRoot,
+            repositoryRootOverrideEnabled: true,
+            compositionManifestOverride: options.compositionManifestPath))
+}
+
+public func runCkbReproObservedEnvironmentFreezeCliWithProbe(
+    args: Array<String>, probe: CkbReproEnvironmentProbe):
+    CkbReproObservedEnvironmentFreezeExecution {
+    let options = parseCkbReproObservedEnvironmentFreezeOptions(args)
+    if (options.diagnostic != "ok") {
+        return p6ObservedEnvironmentFailure(options.diagnostic,
+            options.json || args.contains("--json"), 2, 0)
+    }
+    p6RunCkbReproObservedEnvironmentFreeze(options, probe)
+}
+
+private func p6RunCkbReproObservedEnvironmentFreeze(
+    options: CkbReproObservedEnvironmentFreezeOptions,
+    probe: CkbReproEnvironmentProbe):
+    CkbReproObservedEnvironmentFreezeExecution {
+    let planRead = ckbReproReadSingleFileNoFollow(
+        options.environmentPlanPath, 128 * 1024)
+    let authorityRead = ckbReproReadSingleFileNoFollow(
+        options.attestationAuthorityPath, 64 * 1024)
+    let composition = p6PreparedRunCertifyCompositionHash(
+        options.compositionManifestPath)
+    if (!planRead[0] || !authorityRead[0] || !composition[0]) {
+        return p6ObservedEnvironmentFailure(if (!planRead[0]) {
+            "observed_environment_plan_invalid"
+        } else if (!authorityRead[0]) {
+            "observed_environment_authority_invalid"
+        } else { "observed_environment_composition_invalid" },
+            options.json, 1, 0)
+    }
+    let planned = parseCkbReproEnvironmentLock(planRead[1])
+    if (!planned[0].ok ||
+        !validateCkbReproEnvironmentLock(planned[1]).ok ||
+        planned[1].identityStatus != "planned" ||
+        planned[1].compositionManifestHash != "" ||
+        !p6HashValid(planned[1].attestationAuthorityHash)) {
+        return p6ObservedEnvironmentFailure(
+            "observed_environment_plan_invalid", options.json, 1, 0)
+    }
+    let authority = loadCkbReproVerifiedAttestationAuthority(
+        authorityRead[1], planned[1].attestationAuthorityHash)
+    if (!authority[0].ok) {
+        return p6ObservedEnvironmentFailure(
+            "observed_environment_authority_invalid", options.json, 1, 0)
+    }
+    let frozen = freezeCkbReproEnvironmentLock(planned[1], composition[1],
+        authority[1], probe, options.repositoryRoot)
+    if (!frozen[0].ok) {
+        return p6ObservedEnvironmentFailure(frozen[0].diagnostic,
+            options.json, 1, 1)
+    }
+    let bytes = renderCkbReproEnvironmentLock(frozen[1]).toArray()
+    let published = p6ObservedEnvironmentPublish(options.outputPath, bytes)
+    if (published != "ok") {
+        return p6ObservedEnvironmentFailure(published, options.json, 1, 1)
+    }
+    let out = CkbReproObservedEnvironmentFreezeExecution()
+    out.ok = true; out.exitCode = 0; out.diagnostic = "ok"
+    out.probeCalls = 1
+    out.observedEnvironmentHash = ckbReproBundleHash(bytes)
+    out.observedEnvironmentProjectionHash =
+        ckbReproObservedEnvironmentProjectionHash(frozen[1])
+    out.output = if (options.json) {
+        "{\"ok\":true,\"diagnostic\":\"ok\"," +
+        "\"observedEnvironmentHash\":\"${out.observedEnvironmentHash}\"," +
+        "\"observedEnvironmentProjectionHash\":" +
+        "\"${out.observedEnvironmentProjectionHash}\"," +
+        "\"probeCalls\":1,\"providerCalls\":0,\"modelCalls\":0," +
+        "\"runnerCalls\":0}"
+    } else {
+        "CKB observed environment frozen. " +
+        "hash=${out.observedEnvironmentHash} probeCalls=1 " +
+        "providerCalls=0 modelCalls=0 runnerCalls=0\n"
+    }
+    out
+}
+
+private func p6PreparedRunCertifyCompositionHash(path: String):
+    (Bool, String) {
+    let validated = ckbReproValidatedCompositionHash(path)
+    if (!validated[0]) { return (false, "") }
+    let read = ckbReproReadSingleFileNoFollow(path, 64 * 1024)
+    if (!read[0]) { return (false, "") }
+    let parsed = parseCkbReproCliCompositionManifest(read[1])
+    if (!parsed[0].ok || parsed[1].mode != "run-certify") {
+        return (false, "")
+    }
+    let root = Path(path).parent.parent.parent
+    if (exists(root.join("reproducibility/manifests/environment-lock.json"))) {
+        return (false, "")
+    }
+    (true, validated[1])
+}
+
+private func p6ObservedEnvironmentPublish(path: String,
+    bytes: Array<UInt8>): String {
+    if (exists(Path(path))) { return "observed_environment_output_conflict" }
+    let target = Path(path); let parent = target.parent
+    let parentIdentity = ckbReproDirectoryOwnershipIdentity(parent.toString())
+    let grandparentIdentity = ckbReproDirectoryOwnershipIdentity(
+        parent.parent.toString())
+    if (parentIdentity == "" || grandparentIdentity == "") {
+        return "observed_environment_output_invalid"
+    }
+    let descriptor = CkbReproOwnedTempDescriptor()
+    let token = ckbReproBundleHash(bytes).replace("sha256:", "")
+    descriptor.acquireBound(parent.toString(),
+        ".${target.fileName}.observed-${token}", target.fileName,
+        expectedParentIdentity: parentIdentity,
+        expectedGrandparentIdentity: grandparentIdentity)
+    try {
+        if (!descriptor.ok || !descriptor.createPayload(bytes) ||
+            !descriptor.publish() || !descriptor.syncAndValidate()) {
+            return if (descriptor.diagnostic == "ok") {
+                "observed_environment_publish_failed"
+            } else { descriptor.diagnostic }
+        }
+        let loaded = descriptor.readPublicTarget(128 * 1024)
+        if (!loaded[0] || loaded[1] != bytes ||
+            ckbReproDirectoryOwnershipIdentity(parent.toString()) !=
+                parentIdentity) {
+            return "observed_environment_readback_failed"
+        }
+        "ok"
+    } finally { _ = descriptor.cleanup() }
+}
+
+private func p6ObservedEnvironmentFailure(diagnostic: String, json: Bool,
+    exitCode: Int64, probeCalls: Int64):
+    CkbReproObservedEnvironmentFreezeExecution {
+    let out = CkbReproObservedEnvironmentFreezeExecution()
+    out.exitCode = exitCode; out.diagnostic = p6CliSafeDiagnostic(diagnostic)
+    out.probeCalls = probeCalls
+    out.output = if (json) {
+        "{\"ok\":false,\"diagnostic\":\"${out.diagnostic}\"," +
+        "\"probeCalls\":${probeCalls},\"providerCalls\":0," +
+        "\"modelCalls\":0,\"runnerCalls\":0}"
+    } else {
+        "CKB observed environment freeze failed: ${out.diagnostic}. " +
+        "probeCalls=${probeCalls} providerCalls=0 modelCalls=0 " +
+        "runnerCalls=0\n"
     }
     out
 }

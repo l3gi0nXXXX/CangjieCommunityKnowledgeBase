@@ -1,7 +1,7 @@
 {
   "schemaVersion": "ckb-run-critical-files-v1",
   "files": [
-    {"path":"src/main.cj","status":"present","sha256":"sha256:4da08038d66241107a7499cbb97584e3f391d35359fa213fd307c7b90582a592"},
+    {"path":"src/main.cj","status":"present","sha256":"sha256:29032548dfdb14996b1d54976807415f1a8b5722ceafab7bc0f856f8383f65d4"},
     {"path":"src/cangjie_eval_abcde_runner.cj","status":"present","sha256":"sha256:9d10f64b05bfcacc00e6ce0f49b4f57abae57914d6d4f159bf8e5f2ffc107040"},
     {"path":"src/cangjie_strict_certification.cj","status":"present","sha256":"sha256:4dc016703b9506f7cedb68561128ed01ec77a0cc99180e79218bb96d645ede9c"},
     {"path":"src/cangjie_eval_knowledge_audit.cj","status":"present","sha256":"sha256:de1ed91483fdda2eade6939208098d6e89f28af4d0eac0527812748f3ad20e73"},
@@ -23,7 +23,7 @@
     {"path":"src/cangjie_release_gate.cj","status":"present","sha256":"sha256:d3192c8fac69ca5a53c6320e6d85a5fa1df7b73e9ea8097df2418f569d234ae7"},
     {"path":"src/ckb_candidate_runtime_materialize.cj","status":"present","sha256":"sha256:7cb1f82e8f00ff279e114c31cd304f7cd06547cffc96a553a57c3d5b4c7fe4ae"},
     {"path":"src/native_http_transport.cj","status":"present","sha256":"sha256:f8beb75c693f0dfc337d22634ded8ca0f9066dc03b9a12de6155e155a1a2334f"},
-    {"path":"src/native_tls_bootstrap.cj","status":"present","sha256":"sha256:3a7731d94a9597e5befc8f8a8ddc96d909655664390d788f6eadb40773eb9eb8"},
+    {"path":"src/native_tls_bootstrap.cj","status":"present","sha256":"sha256:4476ead251346f5b9d59b69030e98a640046300d57c4f5b26ae9b2730f6237d9"},
     {"path":"src/core.cj","status":"present","sha256":"sha256:ed73f52f60dc67074175a21a2ac81efae033c133d7ae94ccd67706117063c046"},
     {"path":"src/services.cj","status":"present","sha256":"sha256:a6107a8407a2927cf9eeccc4ee2b78ed6329b5ecb0071ec6e4a8834af5ed45aa"},
     {"path":"src/service_api.cj","status":"present","sha256":"sha256:d6b767a7e5df190b48f9e573298cf0793e857595c93daa512dfe04a180a7f780"},
@@ -48,10 +48,10 @@
     {"path":"src/ckb_pinned_source_backend.cj","status":"present","sha256":"sha256:c8c5dfda1219365bd391717073400eed8a0a15564b5bd9d73321d4bfb289ae47"},
     {"path":"src/ckb_public_evidence.cj","status":"present","sha256":"sha256:9f10dcce644a5da6eb7850e56aa49d62fb27413aab4655d55e9aa130ccbe0c0c"},
     {"path":"src/ckb_repro_cli_composition.cj","status":"present","sha256":"sha256:7bd952e555118e95c44811996742f06dc8f89ade77d72026d1709caa8eb36722"},
-    {"path":"src/ckb_repro_composition_stage.cj","status":"present","sha256":"sha256:efca6eca0b5d62cbff828ede51b702f8981a09a39ba4ed0511901920b55b8b12"},
+    {"path":"src/ckb_repro_composition_stage.cj","status":"present","sha256":"sha256:0f0d0d7e2719c4da1ccb7f47bbf087deeb2892e299ce48b7fe677fef75aa3071"},
     {"path":"src/ckb_repro_attestation_authority_writer.cj","status":"present","sha256":"sha256:4c0e8d8de52982a710252ead1fee69a6083d210f6b94f1c2a99270bf24e88016"},
     {"path":"src/ckb_repro_cli_typed_assets.cj","status":"present","sha256":"sha256:52ad5731744da79af0e3182b3422bf2293e9cae075de04efc03e5c6e5e4b5d2e"},
-    {"path":"src/ckb_repro_cli_runtime_loader.cj","status":"present","sha256":"sha256:1d3e6831997252bba2046aadd6f5a6cf81ed643399d6b042330775b611f38345"},
+    {"path":"src/ckb_repro_cli_runtime_loader.cj","status":"present","sha256":"sha256:6c48860cf20912e8b79dfd2b0e6a1931f5b9c0467c4ed7fd61cfe160fc11d965"},
     {"path":"src/ckb_repro_cli_runtime_p3.cj","status":"present","sha256":"sha256:a4f9959d304cbef8e0aeba7448773a73de78236a97ca243262ac71105e2b6814"},
     {"path":"src/ckb_repro_cli_runtime_p4.cj","status":"present","sha256":"sha256:86620d52385842aeb295452e3dc4d54961c535093d0efe1b39c60df901078717"},
     {"path":"src/ckb_repro_cli_runtime_p8_factory.cj","status":"present","sha256":"sha256:a745b4f337be5f731878dd3b8317541f0062b40b90688f7c9feb0354bf196ceb"},
@@ -62,7 +62,7 @@
     {"path":"src/ckb_portable_path_normalizer.cj","status":"present","sha256":"sha256:88742dd5cd61c7e44f21cbb7eea3089961db82665b927991cffc5a55f3267ffc"},
     {"path":"src/ckb_repro_bundle.cj","status":"present","sha256":"sha256:694c5ddb4abe4f5dd1280c19315e0b1cfbfd641e29836811af5f1b313ac49b89"},
     {"path":"src/ckb_repro_authority_bundle.cj","status":"present","sha256":"sha256:c216e773e6b8b36095c6e3adfaec561dfd2dc7668564b71d845d93d8d269131e"},
-    {"path":"src/ckb_repro_environment.cj","status":"present","sha256":"sha256:a239a18d4e439e44ee5847a3536940d4afaccdd06440e993078398bb2793629a"},
+    {"path":"src/ckb_repro_environment.cj","status":"present","sha256":"sha256:546d3d1eaafa3cbb7552ffe106c0fa5fa2e1f2b2a67a10345e757c9399a59020"},
     {"path":"src/ckb_repro_verify.cj","status":"present","sha256":"sha256:031da085e30b7afaa2ab4a7b8d71b2faee0f9dc577b40c30833e8593a5f09eff"}
   ]
 }

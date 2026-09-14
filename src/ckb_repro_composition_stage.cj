@@ -714,10 +714,20 @@ private func ckbCompositionStageRunCertifyOptionsValid(
         options.runtimeTimeoutMillis > 300000) {
         return false
     }
-    for (output in [options.observedEnvironmentPath,
-        options.certificationPreflightPath,
+    if (options.prepareOnly) {
+        if (!ckbCompositionStageCanonicalNewPath(
+                options.observedEnvironmentPath)) {
+            return false
+        }
+    } else if (!ckbCompositionStageCanonicalExistingFile(
+            options.observedEnvironmentPath)) {
+        return false
+    }
+    for (evidence in [options.certificationPreflightPath,
         options.certificationRunManifestPath]) {
-        if (!ckbCompositionStageCanonicalExistingFile(output)) { return false }
+        if (!ckbCompositionStageCanonicalExistingFile(evidence)) {
+            return false
+        }
     }
     let runnerAuthority = buildCkbReproCliRunnerAuthority(
         options.credentialEnvironmentVariables.toArray())
@@ -746,7 +756,8 @@ private func ckbCompositionStageRunCertifyAssets(
     let runnerParsed = parseCkbReproCliRunnerInputsBytes(
         runnerText.toArray(), "run-certify")
     if (!runnerParsed[0].ok ||
-        !ckbCompositionStageRunnerEntitiesValid(runnerParsed[1])) {
+        !ckbCompositionStageRunnerEntitiesValid(runnerParsed[1],
+            prepareOnly: options.prepareOnly)) {
         return if (!runnerParsed[0].ok) { runnerParsed[0].diagnostic }
             else { "runner_inputs_entity_invalid" }
     }
@@ -794,26 +805,30 @@ private func ckbCompositionStageBuildRunnerInputs(
 
 private func ckbCompositionStageValidateRunnerEvidence(
     options: CkbReproCompositionStageOptions): String {
-    let observed = ckbReproReadSingleFileNoFollow(
-        options.observedEnvironmentPath, 128 * 1024)
     let preflight = ckbReproReadSingleFileNoFollow(
         options.certificationPreflightPath, 512 * 1024)
     let manifest = ckbReproReadSingleFileNoFollow(
         options.certificationRunManifestPath, 512 * 1024)
-    if (!observed[0] || !preflight[0] || !manifest[0]) {
+    if (!preflight[0] || !manifest[0]) {
         return "runner_evidence_invalid"
     }
+    let preflightText = try { String.fromUtf8(preflight[1]) }
+        catch (_: Exception) { return "invalid_response_encoding" }
+    let manifestText = try { String.fromUtf8(manifest[1]) }
+        catch (_: Exception) { return "invalid_response_encoding" }
+    let sealed = ckbCertificationPreflightSealDiagnostic(
+        preflightText, manifestText)
+    if (sealed != "ok" || options.prepareOnly) { return sealed }
+    let observed = ckbReproReadSingleFileNoFollow(
+        options.observedEnvironmentPath, 128 * 1024)
+    if (!observed[0]) { return "runner_evidence_invalid" }
     let observedParsed = parseCkbReproEnvironmentLock(observed[1])
     if (!observedParsed[0].ok ||
         !validateCkbReproEnvironmentLock(observedParsed[1],
             mode: "execution").ok) {
         return "observed_environment_invalid"
     }
-    let preflightText = try { String.fromUtf8(preflight[1]) }
-        catch (_: Exception) { return "invalid_response_encoding" }
-    let manifestText = try { String.fromUtf8(manifest[1]) }
-        catch (_: Exception) { return "invalid_response_encoding" }
-    ckbCertificationPreflightSealDiagnostic(preflightText, manifestText)
+    "ok"
 }
 
 private func ckbCompositionStageReference(
@@ -1056,7 +1071,7 @@ private func ckbCompositionStageValidateRole(role: String,
 }
 
 private func ckbCompositionStageRunnerEntitiesValid(
-    runner: CkbReproRunnerInputs): Bool {
+    runner: CkbReproRunnerInputs, prepareOnly!: Bool = false): Bool {
     for (directory in [runner.repoRoot, runner.runsRoot, runner.datasetRoot,
         runner.ckbStore, runner.docsRoot]) {
         if (!ckbCompositionStageCanonicalExistingDirectory(directory)) {
@@ -1068,8 +1083,17 @@ private func ckbCompositionStageRunnerEntitiesValid(
         runner.frozenCandidateManifestPath]) {
         if (!ckbCompositionStageCanonicalExistingFile(file)) { return false }
     }
-    for (file in [runner.observedEnvironmentPath,
-        runner.certificationPreflightPath, runner.certificationRunManifestPath]) {
+    if (prepareOnly) {
+        if (!ckbCompositionStageCanonicalNewPath(
+                runner.observedEnvironmentPath)) {
+            return false
+        }
+    } else if (!ckbCompositionStageCanonicalExistingFile(
+            runner.observedEnvironmentPath)) {
+        return false
+    }
+    for (file in [runner.certificationPreflightPath,
+        runner.certificationRunManifestPath]) {
         if (!ckbCompositionStageCanonicalExistingFile(file)) { return false }
     }
     true

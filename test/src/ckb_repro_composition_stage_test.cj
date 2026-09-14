@@ -189,8 +189,86 @@ private class R6O1cRuntimeProbe <: CkbReproCompositionRuntimeProbe {
     }
 }
 
+private class OewRunCertifyPrepareFixture {
+    public var root: String = ""
+    public var observed: String = ""
+    public var options: CkbReproCompositionStageOptions =
+        CkbReproCompositionStageOptions()
+    public init() {}
+}
+
+private func oewRunCertifyPrepareFixture(): OewRunCertifyPrepareFixture {
+    let out = OewRunCertifyPrepareFixture()
+    let root = Path("/tmp/ckb-oew-run-certify-prepare")
+    if (exists(root)) { remove(root, recursive: true) }
+    Directory.create(root)
+    out.root = canonicalize(root).toString()
+    let existingDirectory = root.join("existing")
+    Directory.create(existingDirectory)
+    let existingFile = root.join("evidence-资料🙂.json")
+    File.writeTo(existingFile, "fixture".toArray())
+    let directory = canonicalize(existingDirectory).toString()
+    let file = canonicalize(existingFile).toString()
+    let options = CkbReproCompositionStageOptions()
+    options.root = Path(out.root).join("stage").toString()
+    options.mode = "run-certify"; options.prepareOnly = true
+    options.environmentPlan = file
+    options.authorityStore = directory; options.publicInputRoot = directory
+    options.worktreeRoot = directory; options.productionStoreRoot = directory
+    options.userConfigRoot = directory
+    options.temporaryRoot = Path(out.root).join("temporary").toString()
+    options.outputRoot = Path(out.root).join("output").toString()
+    options.ckbExecutable = file; options.dockerExecutable = file
+    options.qdrantEndpoint = "http://127.0.0.1:16333"
+    options.restEndpoint = "http://127.0.0.1:18890/v1/cangjie/syntax-query"
+    options.mcpHttpEndpoint = "http://127.0.0.1:18890/mcp"
+    options.qdrantImageReference = "qdrant@sha256:${"a" * 64}"
+    options.runtimeTimeoutMillis = 300000
+    options.runId = "oew-run"; options.runsRoot = directory
+    options.datasetRoot = directory; options.authorityManifestPath = file
+    options.ckbConfig = file; options.ckbStore = directory
+    options.ckbHttpBase = "http://127.0.0.1:18080"
+    options.claudeExecutable = file; options.docsRoot = directory
+    options.candidateVersion = "candidate"
+    options.knowledgeVersion = "knowledge"
+    options.providerIdentityHash = benchmarkGapSha256("provider")
+    options.providerIdentityArtifactPath = file
+    options.frozenCandidateManifestPath = file
+    out.observed = Path(out.root).join("observed-future-环境🙂.json").toString()
+    options.observedEnvironmentPath = out.observed
+    options.certificationPreflightPath = file
+    options.certificationRunManifestPath = file
+    options.referenceSource = file
+    options.credentialEnvironmentVariables.add("GLM_API_KEY")
+    let localRoot = CkbPortableLocalRoot()
+    localRoot.sourceId = "repository"; localRoot.kind = "PROJECT_ROOT"
+    localRoot.localRoot = directory; options.localRoots.add(localRoot)
+    out.options = options
+    out
+}
+
 @Test
 public class CkbReproCompositionStageTest {
+    @TestCase
+    public func oewArch01PrepareAcceptsOnlyFutureObservedPath(): Unit {
+        let fixture = oewRunCertifyPrepareFixture()
+        try {
+            @Expect(validateCkbReproCompositionStageOptions(fixture.options),
+                "ok")
+            fixture.options.prepareOnly = false
+            fixture.options.attestationAuthority =
+                fixture.options.environmentPlan
+            @Expect(validateCkbReproCompositionStageOptions(fixture.options),
+                "composition_stage_run_certify_inputs_required")
+            fixture.options.prepareOnly = true
+            fixture.options.attestationAuthority = ""
+            File.writeTo(Path(fixture.observed),
+                "historical P3 observed must not be reused".toArray())
+            @Expect(validateCkbReproCompositionStageOptions(fixture.options),
+                "composition_stage_run_certify_inputs_required")
+        } finally { remove(Path(fixture.root), recursive: true) }
+    }
+
     @TestCase
     public func r6O1cUt01CanonicalModePlanHasNoSecondRoleMap(): Unit {
         @Expect(ckbReproCliCompositionRoles("p4-build").size, 9)

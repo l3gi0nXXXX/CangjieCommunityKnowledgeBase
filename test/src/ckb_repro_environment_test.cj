@@ -78,6 +78,100 @@ private class P6FakeEnvironmentProbe <: CkbReproEnvironmentProbe {
     }
 }
 
+private class P6ObservedEnvironmentWriterFixture {
+    public var root: String = ""
+    public var repositoryRoot: String = ""
+    public var planPath: String = ""
+    public var compositionPath: String = ""
+    public var authorityPath: String = ""
+    public var outputPath: String = ""
+    public var planned: CkbReproEnvironmentLock = CkbReproEnvironmentLock()
+    public var expected: CkbReproEnvironmentLock = CkbReproEnvironmentLock()
+    public var projectionHash: String = ""
+    public init() {}
+}
+
+private func p6ObservedEnvironmentWriterFixture(suffix: String):
+    P6ObservedEnvironmentWriterFixture {
+    let out = P6ObservedEnvironmentWriterFixture()
+    let rootPath = Path("/tmp/ckb-observed-writer-${suffix}")
+    if (exists(rootPath)) { remove(rootPath, recursive: true) }
+    Directory.create(rootPath)
+    out.root = canonicalize(rootPath).toString()
+    let repository = Path(out.root).join("repository-仓颉🙂")
+    Directory.create(repository)
+    out.repositoryRoot = canonicalize(repository).toString()
+
+    let compositionRoot = Path(out.root).join("prepared-composition")
+    Directory.create(compositionRoot)
+    let manifest = CkbReproCliCompositionManifest()
+    manifest.schemaVersion = "ckb-repro-cli-composition-v1"
+    manifest.mode = "run-certify"
+    for (role in ckbReproCliCompositionRoles("run-certify")) {
+        let content = "prepared 资料🙂:${role}"
+        let asset = CkbReproCliCompositionAsset()
+        asset.role = role
+        asset.relativePath = ckbReproCliCompositionRoleRelativePath(role)
+        asset.size = content.toArray().size
+        asset.sha256 = p6Hash(content)
+        manifest.assets.add(asset)
+        let target = compositionRoot.join(asset.relativePath)
+        if (!exists(target.parent)) {
+            Directory.create(target.parent, recursive: true)
+        }
+        File.writeTo(target, content.toArray())
+    }
+    let compositionText = renderCkbReproCliCompositionManifest(manifest)
+    let manifestPath = compositionRoot.join(
+        "reproducibility/manifests/runtime-composition.json")
+    Directory.create(manifestPath.parent, recursive: true)
+    File.writeTo(manifestPath, compositionText.toArray())
+    out.compositionPath = canonicalize(manifestPath).toString()
+
+    let planned = p6FrozenEnvironment()
+    planned.identityStatus = "planned"
+    planned.compositionManifestHash = ""
+    planned.attestationAuthorityHash = ""
+    let expected = parseCkbReproEnvironmentLock(
+        renderCkbReproEnvironmentLock(planned).toArray())[1]
+    expected.identityStatus = "frozen"
+    expected.compositionManifestHash = p6Hash(compositionText)
+    out.projectionHash = ckbReproObservedEnvironmentProjectionHash(expected)
+    let authorityText = p6AuthorityManifest(
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", out.projectionHash)
+    let authorityHash = p6Hash(authorityText)
+    planned.attestationAuthorityHash = authorityHash
+    expected.attestationAuthorityHash = authorityHash
+    out.planned = planned; out.expected = expected
+    let planPath = Path(out.root).join("environment-plan-资料🙂.json")
+    let authorityPath = Path(out.root).join("attestation-authority.json")
+    File.writeTo(planPath, renderCkbReproEnvironmentLock(planned).toArray())
+    File.writeTo(authorityPath, authorityText.toArray())
+    out.planPath = canonicalize(planPath).toString()
+    out.authorityPath = canonicalize(authorityPath).toString()
+    out.outputPath = Path(out.root).join("observed-环境🙂.json").toString()
+    out
+}
+
+private func p6ObservedEnvironmentWriterArgs(
+    fixture: P6ObservedEnvironmentWriterFixture): Array<String> {
+    ["ckb-repro-observed-environment-freeze",
+        "--environment-plan", fixture.planPath,
+        "--composition-manifest", fixture.compositionPath,
+        "--attestation-authority", fixture.authorityPath,
+        "--repository-root", fixture.repositoryRoot,
+        "--output", fixture.outputPath, "--json"]
+}
+
+private func p6ObservedEnvironmentWriterProbe(
+    fixture: P6ObservedEnvironmentWriterFixture): P6FakeEnvironmentProbe {
+    let observed = CkbReproEnvironmentProbeResult()
+    observed.ok = true; observed.diagnostic = "ok"
+    observed.observed = fixture.expected
+    observed.attestedInputHash = fixture.projectionHash
+    P6FakeEnvironmentProbe(observed)
+}
+
 private class P6FakeGitProbeRunner <: CkbReproGitProbeRunner {
     public var command: String = ""
     public var args: Array<String> = Array<String>()
@@ -162,6 +256,140 @@ private class P6FakeSignatureVerifier <:
 
 @Test
 public class CkbReproEnvironmentTest {
+    @TestCase
+    public func oewUt01CliContractRequiresCanonicalPreparedInputs(): Unit {
+        let fixture = p6ObservedEnvironmentWriterFixture("ut-01")
+        try {
+            let parsed = parseCkbReproObservedEnvironmentFreezeOptions(
+                p6ObservedEnvironmentWriterArgs(fixture))
+            @Expect(parsed.diagnostic, "ok")
+            @Expect(parsed.json, true)
+            @Expect(parsed.outputPath, fixture.outputPath)
+            let duplicate = ArrayList<String>()
+            duplicate.add(all: p6ObservedEnvironmentWriterArgs(fixture))
+            duplicate.add("--output"); duplicate.add(fixture.outputPath)
+            @Expect(parseCkbReproObservedEnvironmentFreezeOptions(
+                duplicate.toArray()).diagnostic, "duplicate_argument:--output")
+        } finally { remove(Path(fixture.root), recursive: true) }
+    }
+
+    @TestCase
+    public func oewPos01WriterPublishesExactFrozenObservationOnce(): Unit {
+        let fixture = p6ObservedEnvironmentWriterFixture("pos-资料🙂")
+        try {
+            let probe = p6ObservedEnvironmentWriterProbe(fixture)
+            let result = runCkbReproObservedEnvironmentFreezeCliWithProbe(
+                p6ObservedEnvironmentWriterArgs(fixture), probe)
+            @Expect(result.ok, true)
+            @Expect(result.exitCode, Int64(0))
+            @Expect(result.diagnostic, "ok")
+            @Expect(result.probeCalls, Int64(1))
+            @Expect(result.providerCalls, Int64(0))
+            @Expect(result.modelCalls, Int64(0))
+            @Expect(result.runnerCalls, Int64(0))
+            @Expect(probe.calls, Int64(1))
+            @Expect(File.readFrom(Path(fixture.outputPath)),
+                renderCkbReproEnvironmentLock(fixture.expected).toArray())
+            @Expect(result.observedEnvironmentProjectionHash,
+                fixture.projectionHash)
+        } finally { remove(Path(fixture.root), recursive: true) }
+    }
+
+    @TestCase
+    public func oewNeg01AuthorityFullCompositionAndOutputConflictFailClosed(): Unit {
+        let authorityDrift = p6ObservedEnvironmentWriterFixture("neg-authority")
+        try {
+            authorityDrift.planned.attestationAuthorityHash = p6Hash("wrong")
+            File.writeTo(Path(authorityDrift.planPath),
+                renderCkbReproEnvironmentLock(authorityDrift.planned).toArray())
+            let probe = p6ObservedEnvironmentWriterProbe(authorityDrift)
+            let result = runCkbReproObservedEnvironmentFreezeCliWithProbe(
+                p6ObservedEnvironmentWriterArgs(authorityDrift), probe)
+            @Expect(result.ok, false)
+            @Expect(result.diagnostic,
+                "observed_environment_authority_invalid")
+            @Expect(probe.calls, Int64(0))
+            @Expect(exists(Path(authorityDrift.outputPath)), false)
+        } finally { remove(Path(authorityDrift.root), recursive: true) }
+
+        let full = p6ObservedEnvironmentWriterFixture("neg-full")
+        try {
+            let lock = Path(full.compositionPath).parent.join(
+                "environment-lock.json")
+            File.writeTo(lock, "historical P3 observed forbidden".toArray())
+            let probe = p6ObservedEnvironmentWriterProbe(full)
+            let result = runCkbReproObservedEnvironmentFreezeCliWithProbe(
+                p6ObservedEnvironmentWriterArgs(full), probe)
+            @Expect(result.diagnostic,
+                "observed_environment_composition_invalid")
+            @Expect(probe.calls, Int64(0))
+        } finally { remove(Path(full.root), recursive: true) }
+
+        let conflict = p6ObservedEnvironmentWriterFixture("neg-output")
+        try {
+            let original = "do-not-overwrite-资料🙂".toArray()
+            File.writeTo(Path(conflict.outputPath), original)
+            let probe = p6ObservedEnvironmentWriterProbe(conflict)
+            let result = runCkbReproObservedEnvironmentFreezeCliWithProbe(
+                p6ObservedEnvironmentWriterArgs(conflict), probe)
+            @Expect(result.exitCode, Int64(2))
+            @Expect(result.diagnostic, "observed_environment_output_invalid")
+            @Expect(probe.calls, Int64(0))
+            @Expect(File.readFrom(Path(conflict.outputPath)), original)
+        } finally { remove(Path(conflict.root), recursive: true) }
+    }
+
+    @TestCase
+    public func oewBnd01SymlinkAndInvalidUtf8FailBeforeProbe(): Unit {
+        let fixture = p6ObservedEnvironmentWriterFixture("bnd-01")
+        try {
+            let symlink = Path(fixture.root).join("plan-link.json").toString()
+            @Expect(launch("/bin/ln", ["-s", fixture.planPath, symlink]).wait(),
+                Int64(0))
+            let linkedArgs = p6ObservedEnvironmentWriterArgs(fixture).clone()
+            linkedArgs[2] = symlink
+            let linkedProbe = p6ObservedEnvironmentWriterProbe(fixture)
+            let linked = runCkbReproObservedEnvironmentFreezeCliWithProbe(
+                linkedArgs, linkedProbe)
+            @Expect(linked.diagnostic, "observed_environment_plan_invalid")
+            @Expect(linkedProbe.calls, Int64(0))
+
+            File.writeTo(Path(fixture.planPath), [UInt8(0xff), UInt8(0xfe)])
+            let invalidProbe = p6ObservedEnvironmentWriterProbe(fixture)
+            let invalid = runCkbReproObservedEnvironmentFreezeCliWithProbe(
+                p6ObservedEnvironmentWriterArgs(fixture), invalidProbe)
+            @Expect(invalid.diagnostic, "observed_environment_plan_invalid")
+            @Expect(invalidProbe.calls, Int64(0))
+            @Expect(exists(Path(fixture.outputPath)), false)
+        } finally { remove(Path(fixture.root), recursive: true) }
+    }
+
+    @TestCase
+    public func oewHist01ExistingFreezeContractRemainsStrict(): Unit {
+        let fixture = p6ObservedEnvironmentWriterFixture("hist-01")
+        try {
+            let probe = p6ObservedEnvironmentWriterProbe(fixture)
+            @Expect(freezeCkbReproEnvironmentLock(fixture.planned,
+                p6Hash(renderCkbReproCliCompositionManifest(
+                    parseCkbReproCliCompositionManifest(
+                        File.readFrom(Path(fixture.compositionPath)))[1])),
+                loadCkbReproVerifiedAttestationAuthority(
+                    File.readFrom(Path(fixture.authorityPath)),
+                    fixture.planned.attestationAuthorityHash)[1], probe,
+                fixture.repositoryRoot)[0].ok, true)
+            fixture.expected.timeoutSeconds -= 1
+            @Expect(freezeCkbReproEnvironmentLock(fixture.planned,
+                p6Hash(renderCkbReproCliCompositionManifest(
+                    parseCkbReproCliCompositionManifest(
+                        File.readFrom(Path(fixture.compositionPath)))[1])),
+                loadCkbReproVerifiedAttestationAuthority(
+                    File.readFrom(Path(fixture.authorityPath)),
+                    fixture.planned.attestationAuthorityHash)[1],
+                p6ObservedEnvironmentWriterProbe(fixture),
+                fixture.repositoryRoot)[0].ok, false)
+        } finally { remove(Path(fixture.root), recursive: true) }
+    }
+
     @TestCase
     public func r6O1aFreezeUsesIndependentAuthorityAndObservedIdentity(): Unit {
         let compositionHash = p6Hash("composition-资料🙂")

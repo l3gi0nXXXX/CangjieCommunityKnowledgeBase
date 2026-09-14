@@ -680,6 +680,7 @@ private func ckbReproP8RegisteredCommands(): Array<String> {
         "ckb-portable-vector-build", "ckb-qdrant-snapshot",
         "ckb-retrieval-parity", "ckb-repro-build", "ckb-repro-promote",
         "ckb-repro-environment-plan",
+        "ckb-repro-observed-environment-freeze",
         "ckb-repro-attestation-authority-freeze",
         "ckb-repro-composition-stage", "ckb-repro-composition-seal",
         "ckb-repro-verify",

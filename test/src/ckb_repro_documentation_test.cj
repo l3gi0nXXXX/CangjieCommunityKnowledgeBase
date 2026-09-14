@@ -888,6 +888,7 @@ private func p7ReleaseRegisteredCommands(): Array<String> {
         "cangjie-humaneval-pass1-gate", "ckb-authority-bundle",
         "ckb-release-import", "ckb-repro-build",
         "ckb-repro-environment-plan",
+        "ckb-repro-observed-environment-freeze",
         "ckb-repro-attestation-authority-freeze",
         "ckb-repro-composition-stage", "ckb-repro-composition-seal",
         "ckb-repro-verify"]

@@ -387,6 +387,7 @@ public class CkbNativeHttpTransportTest {
         for (command in ["ckb-portable-vector-build", "ckb-qdrant-snapshot",
             "ckb-retrieval-parity", "ckb-repro-build", "ckb-repro-promote",
             "ckb-repro-verify", "ckb-repro-environment-plan",
+            "ckb-repro-observed-environment-freeze",
             "ckb-repro-attestation-authority-freeze"]) {
             @Expect(ckbCommandNeedsNativeTlsBootstrap(command), true)
         }
