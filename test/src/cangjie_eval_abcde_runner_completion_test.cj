@@ -502,6 +502,8 @@ public class CangjieEvalAbcdeRunnerCompletionTest {
         let assessment=ckbAbcdeAssessSample(transcript,"GLM-5.2")
         @Expect(assessment.completeResult,true);@Expect(assessment.identityMatched,true)
         @Expect(assessment.terminalResultCount,1);@Expect(assessment.toolEventCount,0)
+        @Expect(ckbAbcdeExtractSingleCompletion(transcript.replace("{\\\"solution_cj\\\":\\\"", "{ \\\"solution_cj\\\":\\\"").toArray()).ok,true)
+        @Expect(ckbAbcdeExtractSingleCompletion(transcript.replace("\\\"solution_cj\\\":\\\"", "\\\"solution_cj\\\": \\\"").toArray()).ok,true)
     }
 
     // TC-TEXT-NEG-01 / TC-TEXT-HIST-01
@@ -509,9 +511,8 @@ public class CangjieEvalAbcdeRunnerCompletionTest {
     public func terminalTextCompletionRejectsSchemaDriftToolsModelsAndR41Failure(): Unit {
         let solution="public func answer(): Int64 { 42 }"
         let canonical=glm52TextTerminal(solution)
-        @Expect(ckbAbcdeExtractSingleCompletion(canonical.replace("{\\\"solution_cj\\\":\\\"", "{ \\\"solution_cj\\\":\\\"").toArray()).diagnostic,
-            "completion_schema_invalid")
         @Expect(ckbAbcdeExtractSingleCompletion(canonical.replace("}\\\"}", ",\\\"extra\\\":1}\\\"}").toArray()).ok,false)
+        @Expect(ckbAbcdeExtractSingleCompletion(canonical.replace("}\\\"}", ",\\\"solution_cj\\\":\\\"duplicate\\\"}\\\"}").toArray()).ok,false)
         @Expect(ckbAbcdeExtractSingleCompletion(glm52TextTerminalPair(solution,"public func answer(): Int64 { 43 }").toArray()).diagnostic,
             "completion_schema_invalid")
         @Expect(ckbAbcdeExtractSingleCompletion(canonical.replace("GLM-5.2","other-model").toArray()).diagnostic,

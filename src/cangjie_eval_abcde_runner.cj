@@ -682,13 +682,39 @@ private func ckbAbcdeTerminalTextResult(events:ArrayList<JsonObject>,terminal:Js
     if(text!=payload){result.diagnostic="completion_schema_invalid";return result}
     try{
         let object=JsonValue.fromStr(payload).asObject()
-        if(object.getFields().size!=1){result.diagnostic="completion_schema_invalid";return result}
+        if(object.getFields().size!=1||!ckbAbcdeSingleSolutionField(payload)){result.diagnostic="completion_schema_invalid";return result}
         let solution=ckbAbcdeManifestString(object,"solution_cj")
-        if(payload!="{\"solution_cj\":\"${ckbAbcdeJsonEscape(solution)}\"}"){result.diagnostic="completion_schema_invalid";return result}
         if(solution.toArray().size>262144){result.diagnostic="solution_too_large";return result}
         if(solution==""){result.diagnostic="completion_empty";return result}
         result.ok=true;result.solutionCj=solution;result.diagnostic="ok";result
     }catch(_:Exception){result.diagnostic="malformed_json";result}
+}
+
+private func ckbAbcdeSingleSolutionField(raw:String):Bool{
+    let runes=raw.toRuneArray();var depth:Int64=0;var i:Int64=0
+    let keys=ArrayList<String>()
+    while(i<runes.size){
+        let rune=runes[i]
+        if(rune==r'{'){depth+=1;i+=1;continue}
+        if(rune==r'}'){depth-=1;i+=1;continue}
+        if(depth==1&&rune==r'"'){
+            let value=StringBuilder();i+=1;var escaped=false
+            while(i<runes.size){
+                let current=runes[i]
+                if(escaped){value.append(current);escaped=false;i+=1;continue}
+                if(current==r'\\'){escaped=true;i+=1;continue}
+                if(current==r'"'){break}
+                value.append(current);i+=1
+            }
+            if(i>=runes.size){return false}
+            i+=1;var look=i
+            while(look<runes.size&&(runes[look]==r' '||runes[look]==r'\n'||runes[look]==r'\r'||runes[look]==r'\t')){look+=1}
+            if(look<runes.size&&runes[look]==r':'){keys.add(value.toString())}
+            continue
+        }
+        i+=1
+    }
+    keys.size==1&&keys[0]=="solution_cj"
 }
 
 private func ckbAbcdeGlm52AssistantModel(model:String):Bool{
