@@ -1,6 +1,6 @@
 package cangjie_community_knowledge_base
 
-import std.collection.{ArrayList, HashSet}
+import std.collection.{ArrayList, HashMap, HashSet}
 import std.fs.{Directory, File, Path, canonicalize, exists, remove, rename}
 import std.sort.*
 
@@ -174,6 +174,106 @@ private func ckbExportPrivateAuthorityIdentity(options: CkbPublicBuildInputExpor
     (true, "ok", ckbReproPrivateBuildAuthorityIdentity(composed[1]))
 }
 
+private func ckbExportRebuiltInventory(lock: CkbReproSourceLock,
+    materials: CkbReproSourceMaterialsManifest, temporaryBase: String):
+    (Bool, String, String, String, Int64) {
+    let sourceCache = temporaryBase + ".inventory-source-cache"
+    let ownedRoot = temporaryBase + ".inventory-owned-sources"
+    if (exists(Path(sourceCache)) || exists(Path(ownedRoot))) {
+        return (false, "public_build_input_inventory_temporary_exists", "", "", 0)
+    }
+    let backend = CkbPinnedSourceMaterialBackend(lock, sourceCache)
+    let materializer = CkbFilesystemOwnedSourceMaterializer(ownedRoot)
+    let owned = CkbReproOwnedSourceMaterials()
+    try {
+        let fetched = fetchAndValidateCkbSourceMaterials(materials, backend)
+        if (!fetched.ok) { return (false, fetched.diagnostic, "", "", 0) }
+        let generated = generateAndValidateCkbSourceMaterials(materials, backend)
+        if (!generated.ok) { return (false, generated.diagnostic, "", "", 0) }
+        let materialized = materializer.materialize(lock, materials, backend)
+        if (!materialized.ok) {
+            return (false, materialized.diagnostic, "", "", 0)
+        }
+        owned.ok = materialized.ok; owned.diagnostic = materialized.diagnostic
+        owned.root = materialized.root; owned.proofHash = materialized.proofHash
+        let records = CkbFirstInitReproSourceAssembler().assemble(materialized, lock)
+        if (!records.ok) { return (false, records.diagnostic, "", "", 0) }
+        let typedSources = HashMap<String, CkbReproSourceLockEntry>()
+        let rawSources = HashMap<String, CkbReproSourceLockEntry>()
+        let sourcesById = HashMap<String, CkbReproSourceLockEntry>()
+        for (source in lock.entries) {
+            sourcesById[source.sourceId] = source
+            if (source.generatorId == "ckb-cangjie-guidance-v1") {
+                rawSources[source.outputPath] = source
+            }
+        }
+        for (material in materials.entries) {
+            let source = match (sourcesById.get(material.sourceId)) {
+                case Some(value) => value
+                case None => return (false,
+                    "public_build_input_inventory_source_missing", "", "", 0)
+            }
+            if (source.generatorId != "ckb-cangjie-guidance-v1") {
+                typedSources[material.relativePath] = source
+            }
+        }
+        let inventory = ArrayList<String>()
+        let selection = ArrayList<String>()
+        let identities = HashSet<String>()
+        for (record in records.typed) {
+            let source = match (typedSources.get(record.path)) {
+                case Some(value) => value
+                case None => return (false,
+                    "public_build_input_inventory_source_missing:${record.sourceSet}:${record.sourceFamily}:${record.sourceRef}:${record.path}", "", "", 0)
+            }
+            let row = CkbReproKnowledgeInventoryRow()
+            row.identity = ckbReproPublicTypedRecordIdentity(record)
+            row.sourceId = source.sourceId; row.recordKind = record.recordKind
+            row.portableLocator = record.path; row.sourceType = source.sourceType
+            row.license = source.license
+            row.sourceLockEntryHash = canonicalCkbReproSourceLockEntryHash(source)
+            if (identities.contains(row.identity)) {
+                return (false, "public_build_input_inventory_duplicate", "", "", 0)
+            }
+            identities.add(row.identity)
+            inventory.add(renderCkbReproKnowledgeInventoryRow(row))
+            let decision = CkbReproKnowledgeSelectionRow()
+            decision.identity = row.identity; decision.recordKind = row.recordKind
+            decision.decision = "selected"; decision.reason = "knowledge_plane"
+            selection.add(renderCkbReproKnowledgeSelectionRow(decision))
+        }
+        for (record in records.raw) {
+            let source = match (rawSources.get(record.metadata.path)) {
+                case Some(value) => value
+                case None => return (false,
+                    "public_build_input_inventory_source_missing:${record.metadata.path}", "", "", 0)
+            }
+            let row = CkbReproKnowledgeInventoryRow()
+            row.identity = ckbReproPublicRawRecordIdentity(record)
+            row.sourceId = source.sourceId; row.recordKind = "raw"
+            row.portableLocator = record.metadata.path
+            row.sourceType = source.sourceType; row.license = source.license
+            row.sourceLockEntryHash = canonicalCkbReproSourceLockEntryHash(source)
+            if (identities.contains(row.identity)) {
+                return (false, "public_build_input_inventory_duplicate", "", "", 0)
+            }
+            identities.add(row.identity)
+            inventory.add(renderCkbReproKnowledgeInventoryRow(row))
+            let decision = CkbReproKnowledgeSelectionRow()
+            decision.identity = row.identity; decision.recordKind = "raw"
+            decision.decision = "selected"; decision.reason = "knowledge_plane"
+            selection.add(renderCkbReproKnowledgeSelectionRow(decision))
+        }
+        return (true, "ok", ckbExportLines(inventory.toArray()),
+            ckbExportLines(selection.toArray()), identities.size)
+    } finally {
+        if (owned.root != "") { _ = materializer.cleanup(owned) }
+        try { if (exists(Path(sourceCache))) {
+            remove(Path(sourceCache), recursive: true)
+        } } catch (_: Exception) {}
+    }
+}
+
 public func exportCkbPublicBuildInputs(options: CkbPublicBuildInputExportOptions):
     CkbPublicBuildInputExportResult {
     let out = CkbPublicBuildInputExportResult()
@@ -213,23 +313,15 @@ public func exportCkbPublicBuildInputs(options: CkbPublicBuildInputExportOptions
         out.diagnostic = "public_build_input_source_lock_invalid"; return out
     }
     let materialText = renderCkbSourceMaterialsManifest(material)
-    let inventory = ArrayList<String>()
-    for (row in loaded.inventory) { inventory.add(renderCkbReproKnowledgeInventoryRow(row)) }
-    let added = CkbReproKnowledgeInventoryRow()
-    added.identity = ckbReproPublicRawRecordIdentity(generated[2])
-    added.sourceId = source.sourceId; added.recordKind = "raw"
-    added.portableLocator = generated[2].metadata.path
-    added.sourceType = source.sourceType; added.license = source.license
-    added.sourceLockEntryHash = canonicalCkbReproSourceLockEntryHash(source)
-    inventory.add(renderCkbReproKnowledgeInventoryRow(added))
-    let inventoryText = ckbExportLines(inventory.toArray())
-    let selection = ArrayList<String>()
-    for (row in loaded.selection) { selection.add(renderCkbReproKnowledgeSelectionRow(row)) }
-    let selected = CkbReproKnowledgeSelectionRow()
-    selected.identity = added.identity; selected.recordKind = "raw"
-    selected.decision = "selected"; selected.reason = "knowledge_plane"
-    selection.add(renderCkbReproKnowledgeSelectionRow(selected))
-    let selectionText = ckbExportLines(selection.toArray())
+    let rebuilt = ckbExportRebuiltInventory(loaded.sourceLock, material,
+        options.outputRoot)
+    if (!rebuilt[0] || rebuilt[4] != parsed[1].expectedRawCount + 1) {
+        out.diagnostic = if (!rebuilt[0]) { rebuilt[1] }
+            else { "public_build_input_inventory_count_mismatch" }
+        return out
+    }
+    let inventoryText = rebuilt[2]
+    let selectionText = rebuilt[3]
     let policyText = renderCkbPortablePathPolicy(loaded.portablePolicy)
     let routesText = renderCkbReproApiRoutes(loaded.apiRoutes)
     let privateAuthority = ckbExportPrivateAuthorityIdentity(
