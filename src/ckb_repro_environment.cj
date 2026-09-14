@@ -30,6 +30,9 @@ public class CkbReproEnvironmentLock {
     public var glmModel: String = ""
     public var modelFingerprint: String = ""
     public var glmCredentialEnv: String = ""
+    public var providerTransportMode: String = ""
+    public var providerTransportEndpoint: String = ""
+    public var providerTransportEvidenceHash: String = ""
     public var embeddingProvider: String = ""
     public var embeddingModel: String = ""
     public var embeddingDimension: Int64 = 0
@@ -367,7 +370,7 @@ public class CkbReproFilesystemEnvironmentProbe <: CkbReproEnvironmentProbe {
         // Runtime/tool fields are measured below. Configuration fields are
         // accepted only from the hash-bound, signed frozen attestation.
         let observed = CkbReproEnvironmentLock()
-        observed.schemaVersion = "ckb-repro-environment-v1"
+        observed.schemaVersion = attested.schemaVersion
         observed.identityStatus = "frozen"
         p6CopyUnobservableAuthorityFields(attested, observed)
         if (p6ProbeActualConfiguration(observed, repositoryRoot,
@@ -926,6 +929,9 @@ private func p6EnvironmentPlanCopyMeasured(source: CkbReproEnvironmentLock,
     target.glmBaseUrl = source.glmBaseUrl
     target.glmModel = source.glmModel
     target.glmCredentialEnv = source.glmCredentialEnv
+    target.providerTransportMode = source.providerTransportMode
+    target.providerTransportEndpoint = source.providerTransportEndpoint
+    target.providerTransportEvidenceHash = source.providerTransportEvidenceHash
     target.embeddingProvider = source.embeddingProvider
     target.embeddingModel = source.embeddingModel
     target.embeddingDimension = source.embeddingDimension
@@ -1382,10 +1388,15 @@ public func parseCkbReproEnvironmentLock(bytes: Array<UInt8>):
     if (decoded[0] != "ok") { return (p6Failure(decoded[0]), lock) }
     try {
         let object = JsonValue.fromStr(decoded[1]).asObject()
-        if (object.size() != 41) {
+        let schemaVersion = p6String(object, "schemaVersion")
+        let fieldCount = object.size()
+        if ((schemaVersion == "ckb-repro-environment-v1" && fieldCount != 41) ||
+            (schemaVersion == "ckb-repro-environment-v2" && fieldCount != 44) ||
+            (schemaVersion != "ckb-repro-environment-v1" &&
+                schemaVersion != "ckb-repro-environment-v2")) {
             return (p6Failure("environment_field_contract_invalid"), lock)
         }
-        lock.schemaVersion = p6String(object, "schemaVersion")
+        lock.schemaVersion = schemaVersion
         lock.identityStatus = p6String(object, "identityStatus")
         lock.certifiedPlatform = p6String(object, "certifiedPlatform")
         lock.cpuArchitecture = p6String(object, "cpuArchitecture")
@@ -1407,6 +1418,14 @@ public func parseCkbReproEnvironmentLock(bytes: Array<UInt8>):
         lock.glmModel = p6String(object, "glmModel")
         lock.modelFingerprint = p6String(object, "modelFingerprint")
         lock.glmCredentialEnv = p6String(object, "glmCredentialEnv")
+        if (schemaVersion == "ckb-repro-environment-v2") {
+            lock.providerTransportMode = p6String(object,
+                "providerTransportMode")
+            lock.providerTransportEndpoint = p6String(object,
+                "providerTransportEndpoint")
+            lock.providerTransportEvidenceHash = p6String(object,
+                "providerTransportEvidenceHash")
+        }
         lock.embeddingProvider = p6String(object, "embeddingProvider")
         lock.embeddingModel = p6String(object, "embeddingModel")
         lock.embeddingDimension = p6Int(object, "embeddingDimension")
@@ -1439,7 +1458,8 @@ public func parseCkbReproEnvironmentLock(bytes: Array<UInt8>):
 public func validateCkbReproEnvironmentLock(lock: CkbReproEnvironmentLock,
     mode!: String = "contract"):
     CkbReproContractResult {
-    if (lock.schemaVersion != "ckb-repro-environment-v1" ||
+    if ((lock.schemaVersion != "ckb-repro-environment-v1" &&
+            lock.schemaVersion != "ckb-repro-environment-v2") ||
         (lock.identityStatus != "planned" && lock.identityStatus != "frozen") ||
         (mode != "contract" && mode != "execution")) {
         return p6Failure("environment_schema_invalid")
@@ -1485,6 +1505,18 @@ public func validateCkbReproEnvironmentLock(lock: CkbReproEnvironmentLock,
         !p6PublicProviderUrl(lock.glmBaseUrl) ||
         !p6CredentialEnvName(lock.glmCredentialEnv)) {
         return p6Failure("environment_provider_identity_invalid")
+    }
+    if (lock.schemaVersion == "ckb-repro-environment-v1") {
+        if (lock.providerTransportMode != "" ||
+            lock.providerTransportEndpoint != "" ||
+            lock.providerTransportEvidenceHash != "") {
+            return p6Failure("environment_provider_transport_invalid")
+        }
+    } else if (lock.providerTransportMode !=
+            "audited_local_compatibility_adapter_v1" ||
+        lock.providerTransportEndpoint != "http://127.0.0.1:18992" ||
+        !p6HashValid(lock.providerTransportEvidenceHash)) {
+        return p6Failure("environment_provider_transport_invalid")
     }
     if (lock.embeddingProvider == "" || lock.embeddingModel == "" ||
         lock.embeddingDimension <= 0 ||
@@ -1555,6 +1587,12 @@ public func runCkbReproEnvironmentPreflight(expected: CkbReproEnvironmentLock,
 }
 
 public func renderCkbReproEnvironmentLock(lock: CkbReproEnvironmentLock): String {
+    let providerTransport = if (lock.schemaVersion ==
+            "ckb-repro-environment-v2") {
+        "\"providerTransportMode\":\"${p6Escape(lock.providerTransportMode)}\"," +
+        "\"providerTransportEndpoint\":\"${p6Escape(lock.providerTransportEndpoint)}\"," +
+        "\"providerTransportEvidenceHash\":\"${p6Escape(lock.providerTransportEvidenceHash)}\"," 
+    } else { "" }
     "{\"schemaVersion\":\"${p6Escape(lock.schemaVersion)}\"," +
     "\"identityStatus\":\"${p6Escape(lock.identityStatus)}\"," +
     "\"certifiedPlatform\":\"${p6Escape(lock.certifiedPlatform)}\"," +
@@ -1575,6 +1613,7 @@ public func renderCkbReproEnvironmentLock(lock: CkbReproEnvironmentLock): String
     "\"glmModel\":\"${p6Escape(lock.glmModel)}\"," +
     "\"modelFingerprint\":\"${p6Escape(lock.modelFingerprint)}\"," +
     "\"glmCredentialEnv\":\"${p6Escape(lock.glmCredentialEnv)}\"," +
+    providerTransport +
     "\"embeddingProvider\":\"${p6Escape(lock.embeddingProvider)}\"," +
     "\"embeddingModel\":\"${p6Escape(lock.embeddingModel)}\"," +
     "\"embeddingDimension\":${lock.embeddingDimension}," +
@@ -1651,8 +1690,13 @@ public func freezeCkbReproEnvironmentLock(planned: CkbReproEnvironmentLock,
 }
 
 public func renderCkbProviderTemplate(lock: CkbReproEnvironmentLock): String {
-    "GLM_PROVIDER=${lock.glmProvider}\n" +
-    "GLM_BASE_URL=${lock.glmBaseUrl}\n" +
+    let transport = if (lock.schemaVersion == "ckb-repro-environment-v2") {
+        "GLM_UPSTREAM_BASE_URL=${lock.glmBaseUrl}\n" +
+        "GLM_BASE_URL=${lock.providerTransportEndpoint}\n" +
+        "CKB_REPRO_PROVIDER_TRANSPORT_MODE=${lock.providerTransportMode}\n" +
+        "CKB_REPRO_PROVIDER_TRANSPORT_EVIDENCE_HASH=${lock.providerTransportEvidenceHash}\n"
+    } else { "GLM_BASE_URL=${lock.glmBaseUrl}\n" }
+    "GLM_PROVIDER=${lock.glmProvider}\n" + transport +
     "GLM_MODEL=${lock.glmModel}\n" +
     "MODEL_FINGERPRINT=${lock.modelFingerprint}\n" +
     "GLM_CREDENTIAL_ENV=${lock.glmCredentialEnv}\n" +
@@ -1661,6 +1705,67 @@ public func renderCkbProviderTemplate(lock: CkbReproEnvironmentLock): String {
     "EMBEDDING_DIMENSION=${lock.embeddingDimension}\n" +
     "EMBEDDING_CREDENTIAL_ENV=${lock.embeddingCredentialEnv}\n" +
     "cjHeapSize=${lock.serviceHeap}\n"
+}
+
+public func ckbReproProviderTransportEvidenceDiagnostic(
+    lock: CkbReproEnvironmentLock, effectiveEndpoint: String,
+    observedUpstream: String, evidenceBytes: Array<UInt8>): String {
+    if (lock.schemaVersion == "ckb-repro-environment-v1") {
+        if (effectiveEndpoint == lock.glmBaseUrl &&
+            observedUpstream == lock.glmBaseUrl && evidenceBytes.size == 0) {
+            return "ok"
+        }
+        return "environment_probe_provider_transport_invalid"
+    }
+    if (lock.schemaVersion != "ckb-repro-environment-v2" ||
+        lock.providerTransportMode !=
+            "audited_local_compatibility_adapter_v1" ||
+        effectiveEndpoint != lock.providerTransportEndpoint ||
+        observedUpstream != lock.glmBaseUrl ||
+        p6Hash(evidenceBytes) != lock.providerTransportEvidenceHash) {
+        return "environment_probe_provider_transport_invalid"
+    }
+    let text = try { String.fromUtf8(evidenceBytes) }
+        catch (_: Exception) {
+            return "environment_probe_provider_transport_invalid"
+        }
+    try {
+        let object = JsonValue.fromStr(text).asObject()
+        if (object.size() != 9) {
+            return "environment_probe_provider_transport_invalid"
+        }
+        let schema = p6String(object, "schemaVersion")
+        let status = p6String(object, "status")
+        let mode = p6String(object, "mode")
+        let endpoint = p6String(object, "endpoint")
+        let provider = p6String(object, "upstreamProvider")
+        let upstream = p6String(object, "upstreamBaseUrl")
+        let behavior = p6String(object, "behavior")
+        let implementationHash = p6String(object,
+            "adapterImplementationHash")
+        let containsCredentials = p6Bool(object, "containsCredentials")
+        let canonical =
+            "{\"schemaVersion\":\"ckb-provider-transport-adapter-evidence-v1\"," +
+            "\"status\":\"audited\",\"mode\":\"${p6Escape(mode)}\"," +
+            "\"endpoint\":\"${p6Escape(endpoint)}\"," +
+            "\"upstreamProvider\":\"${p6Escape(provider)}\"," +
+            "\"upstreamBaseUrl\":\"${p6Escape(upstream)}\"," +
+            "\"behavior\":\"${p6Escape(behavior)}\"," +
+            "\"adapterImplementationHash\":\"${p6Escape(implementationHash)}\"," +
+            "\"containsCredentials\":${containsCredentials}}"
+        if (schema != "ckb-provider-transport-adapter-evidence-v1" ||
+            status != "audited" || mode != lock.providerTransportMode ||
+            endpoint != lock.providerTransportEndpoint ||
+            provider != lock.glmProvider || upstream != lock.glmBaseUrl ||
+            behavior != "remove_anthropic_metadata_user_id_only" ||
+            !p6HashValid(implementationHash) || containsCredentials ||
+            canonical != text || p6ContainsSecretOrLocalPath(canonical)) {
+            return "environment_probe_provider_transport_invalid"
+        }
+    } catch (_: Exception) {
+        return "environment_probe_provider_transport_invalid"
+    }
+    "ok"
 }
 
 public func buildCkbReproRunnerArgs(reference: CkbReproReferenceManifest,
@@ -1987,6 +2092,9 @@ private func p6CopyUnobservableAuthorityFields(source: CkbReproEnvironmentLock,
     target.modelBudget = source.modelBudget
     target.timeoutSeconds = source.timeoutSeconds
     target.transportRetryBudget = source.transportRetryBudget
+    target.providerTransportMode = source.providerTransportMode
+    target.providerTransportEndpoint = source.providerTransportEndpoint
+    target.providerTransportEvidenceHash = source.providerTransportEvidenceHash
     target.attestationAuthorityManifestPath =
         source.attestationAuthorityManifestPath
     target.attestationAuthorityHash = source.attestationAuthorityHash
@@ -2001,6 +2109,10 @@ private func p6ProbeActualConfiguration(target: CkbReproEnvironmentLock,
     let heap = p6ProbeRequiredEnv("cjHeapSize")
     let provider = p6ProbeRequiredEnv("GLM_PROVIDER")
     let baseUrl = p6ProbeRequiredEnv("GLM_BASE_URL")
+    let upstreamBaseUrl = if (target.schemaVersion ==
+            "ckb-repro-environment-v2") {
+        p6ProbeRequiredEnv("GLM_UPSTREAM_BASE_URL")
+    } else { baseUrl }
     let model = p6ProbeRequiredEnv("GLM_MODEL")
     let providerCredential = p6ProbeRequiredEnv("GLM_CREDENTIAL_ENV")
     let embedding = p6ProbeRequiredEnv("EMBEDDING_PROVIDER")
@@ -2009,7 +2121,7 @@ private func p6ProbeActualConfiguration(target: CkbReproEnvironmentLock,
     let embeddingCredential = p6ProbeRequiredEnv("EMBEDDING_CREDENTIAL_ENV")
     let mcpCommand = p6ProbeRequiredEnv("CKB_REPRO_MCP_COMMAND")
     let mcpTransport = p6ProbeRequiredEnv("CKB_REPRO_MCP_TRANSPORT")
-    for (value in [heap, provider, baseUrl, model, providerCredential,
+    for (value in [heap, provider, baseUrl, upstreamBaseUrl, model, providerCredential,
         embedding, embeddingModel, embeddingDimension, embeddingCredential,
         mcpCommand, mcpTransport]) {
         if (!value[0]) { return "environment_probe_unavailable" }
@@ -2017,6 +2129,23 @@ private func p6ProbeActualConfiguration(target: CkbReproEnvironmentLock,
     if (!p6ProbeCredentialPresent(providerCredential[1]) ||
         !p6ProbeCredentialPresent(embeddingCredential[1])) {
         return "environment_probe_credential_unavailable"
+    }
+    if (target.schemaVersion == "ckb-repro-environment-v2") {
+        let evidencePath = p6ProbeCanonicalInputPath(
+            "CKB_REPRO_PROVIDER_TRANSPORT_EVIDENCE", "")
+        if (evidencePath == "") {
+            return "environment_probe_provider_transport_invalid"
+        }
+        let evidence = ckbReproReadSingleFileNoFollow(evidencePath,
+            128 * 1024)
+        if (!evidence[0] ||
+            ckbReproProviderTransportEvidenceDiagnostic(target, baseUrl[1],
+                upstreamBaseUrl[1], evidence[1]) != "ok") {
+            return "environment_probe_provider_transport_invalid"
+        }
+    } else if (ckbReproProviderTransportEvidenceDiagnostic(target,
+        baseUrl[1], upstreamBaseUrl[1], Array<UInt8>()) != "ok") {
+        return "environment_probe_provider_transport_invalid"
     }
     let dimension = try { Int64.parse(embeddingDimension[1]) }
         catch (_: Exception) { return "environment_probe_configuration_invalid" }
@@ -2078,7 +2207,7 @@ private func p6ProbeActualConfiguration(target: CkbReproEnvironmentLock,
     }
     target.serviceHeap = heap[1]
     target.glmProvider = provider[1]
-    target.glmBaseUrl = baseUrl[1]
+    target.glmBaseUrl = upstreamBaseUrl[1]
     target.glmModel = model[1]
     target.glmCredentialEnv = providerCredential[1]
     target.embeddingProvider = embedding[1]

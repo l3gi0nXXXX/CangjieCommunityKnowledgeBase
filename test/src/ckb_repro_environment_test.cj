@@ -388,6 +388,125 @@ public class CkbReproEnvironmentTest {
                 p6ObservedEnvironmentWriterProbe(fixture),
                 fixture.repositoryRoot)[0].ok, false)
         } finally { remove(Path(fixture.root), recursive: true) }
+    public func aptaUt01ProviderAndTransportIdentitiesRoundTripSeparately(): Unit {
+        let legacy = p6FrozenEnvironment()
+        let legacyText = renderCkbReproEnvironmentLock(legacy)
+        @Expect(legacyText.contains("providerTransport"), false)
+        @Expect(parseCkbReproEnvironmentLock(legacyText.toArray())[0].ok, true)
+
+        let adapted = p6AuditedProviderAdapterEnvironment()
+        @Expect(validateCkbReproEnvironmentLock(adapted,
+            mode: "execution").ok, true)
+        let canonical = renderCkbReproEnvironmentLock(adapted)
+        let parsed = parseCkbReproEnvironmentLock(canonical.toArray())
+        @Expect(parsed[0].ok, true)
+        @Expect(renderCkbReproEnvironmentLock(parsed[1]), canonical)
+        @Expect(parsed[1].glmBaseUrl, "https://provider.example/v1")
+        @Expect(parsed[1].providerTransportEndpoint,
+            "http://127.0.0.1:18992")
+        @Expect(parsed[1].providerTransportEvidenceHash,
+            p6Hash(p6AuditedProviderAdapterEvidence()))
+        @Expect(ckbReproProviderTransportEvidenceDiagnostic(adapted,
+            "http://127.0.0.1:18992", "https://provider.example/v1",
+            p6AuditedProviderAdapterEvidence().toArray()), "ok")
+        @Expect(ckbReproProviderTransportEvidenceDiagnostic(legacy,
+            legacy.glmBaseUrl, legacy.glmBaseUrl, Array<UInt8>()), "ok")
+        let legacyRuntime = renderCkbProviderTemplate(legacy)
+        @Expect(legacyRuntime.contains(
+            "GLM_BASE_URL=https://provider.example/v1\n"), true)
+        @Expect(legacyRuntime.contains("GLM_UPSTREAM_BASE_URL"), false)
+    }
+
+    @TestCase
+    public func aptaPos01StudentRuntimeUsesOnlyTheAuditedAdapterEndpoint(): Unit {
+        let rendered = renderCkbProviderTemplate(
+            p6AuditedProviderAdapterEnvironment())
+        @Expect(rendered.contains(
+            "GLM_UPSTREAM_BASE_URL=https://provider.example/v1\n"), true)
+        @Expect(rendered.contains(
+            "GLM_BASE_URL=http://127.0.0.1:18992\n"), true)
+        @Expect(rendered.contains(
+            "CKB_REPRO_PROVIDER_TRANSPORT_MODE=audited_local_compatibility_adapter_v1\n"),
+            true)
+        @Expect(rendered.contains(
+            "CKB_REPRO_PROVIDER_TRANSPORT_EVIDENCE_HASH=${p6Hash(p6AuditedProviderAdapterEvidence())}\n"),
+            true)
+        @Expect(rendered.contains("Authorization"), false)
+        @Expect(rendered.contains("Bearer "), false)
+        @Expect(rendered.contains("secret-token"), false)
+    }
+
+    @TestCase
+    public func aptaNeg01UnboundAdapterAndUpstreamDriftFailClosed(): Unit {
+        let missingEvidence = p6AuditedProviderAdapterEnvironment()
+        missingEvidence.providerTransportEvidenceHash = ""
+        @Expect(validateCkbReproEnvironmentLock(missingEvidence,
+            mode: "execution").diagnostic,
+            "environment_provider_transport_invalid")
+        @Expect(ckbReproProviderTransportEvidenceDiagnostic(
+            p6AuditedProviderAdapterEnvironment(),
+            "http://127.0.0.1:18992", "https://provider.example/v1",
+            "tampered-evidence".toArray()),
+            "environment_probe_provider_transport_invalid")
+        let credentialEvidence = p6AuditedProviderAdapterEvidence().replace(
+            "\"containsCredentials\":false",
+            "\"containsCredentials\":true")
+        let credentialLock = p6AuditedProviderAdapterEnvironment()
+        credentialLock.providerTransportEvidenceHash = p6Hash(credentialEvidence)
+        @Expect(ckbReproProviderTransportEvidenceDiagnostic(credentialLock,
+            "http://127.0.0.1:18992", "https://provider.example/v1",
+            credentialEvidence.toArray()),
+            "environment_probe_provider_transport_invalid")
+        let invalidEncoding = p6AuditedProviderAdapterEnvironment()
+        invalidEncoding.providerTransportEvidenceHash =
+            ckbReproBundleHash([0xff, 0xfe])
+        @Expect(ckbReproProviderTransportEvidenceDiagnostic(invalidEncoding,
+            "http://127.0.0.1:18992", "https://provider.example/v1",
+            [0xff, 0xfe]), "environment_probe_provider_transport_invalid")
+
+        let legacyLocal = p6FrozenEnvironment()
+        legacyLocal.glmBaseUrl = "http://127.0.0.1:18992"
+        @Expect(validateCkbReproEnvironmentLock(legacyLocal,
+            mode: "execution").diagnostic,
+            "environment_provider_identity_invalid")
+
+        let upstreamDrift = p6AuditedProviderAdapterEnvironment()
+        upstreamDrift.glmBaseUrl = "http://127.0.0.1:18992"
+        @Expect(validateCkbReproEnvironmentLock(upstreamDrift,
+            mode: "execution").diagnostic,
+            "environment_provider_identity_invalid")
+
+        let v1Smuggling = p6FrozenEnvironment()
+        v1Smuggling.providerTransportMode =
+            "audited_local_compatibility_adapter_v1"
+        v1Smuggling.providerTransportEndpoint = "http://127.0.0.1:18992"
+        v1Smuggling.providerTransportEvidenceHash = p6Hash("evidence")
+        @Expect(validateCkbReproEnvironmentLock(v1Smuggling,
+            mode: "execution").diagnostic,
+            "environment_provider_transport_invalid")
+    }
+
+    @TestCase
+    public func aptaBnd01OnlyTheExactAuditedLoopbackEndpointIsAccepted(): Unit {
+        for (endpoint in ["http://localhost:18992",
+            "http://127.0.0.1:18991", "https://127.0.0.1:18992",
+            "http://127.0.0.1:18992/", "http://127.0.0.1:18992/v1",
+            "http://127.0.0.1:18992?token=secret-token",
+            "http://user@127.0.0.1:18992", "http://[::1]:18992",
+            "http://127.0.0.2:18992", "http://仓颉🙂:18992"]) {
+            let invalid = p6AuditedProviderAdapterEnvironment()
+            invalid.providerTransportEndpoint = endpoint
+            @Expect(validateCkbReproEnvironmentLock(invalid,
+                mode: "execution").diagnostic,
+                "environment_provider_transport_invalid")
+        }
+        let malformed = renderCkbReproEnvironmentLock(
+            p6AuditedProviderAdapterEnvironment()).replace(
+                "\"providerTransportEvidenceHash\":",
+                "\"unexpected\":\"field\",\"providerTransportEvidenceHash\":")
+        @Expect(parseCkbReproEnvironmentLock(
+            malformed.toArray())[0].diagnostic,
+            "environment_field_contract_invalid")
     }
 
     @TestCase
@@ -1700,6 +1819,28 @@ public func p6FrozenEnvironment(): CkbReproEnvironmentLock {
         "reproducibility/manifests/environment-attestation-authority.json"
     lock.attestationAuthorityHash = p6Hash("attestation-authority")
     lock
+}
+
+public func p6AuditedProviderAdapterEnvironment(): CkbReproEnvironmentLock {
+    let lock = p6FrozenEnvironment()
+    lock.schemaVersion = "ckb-repro-environment-v2"
+    lock.providerTransportMode = "audited_local_compatibility_adapter_v1"
+    lock.providerTransportEndpoint = "http://127.0.0.1:18992"
+    lock.providerTransportEvidenceHash = p6Hash(
+        p6AuditedProviderAdapterEvidence())
+    lock
+}
+
+private func p6AuditedProviderAdapterEvidence(): String {
+    "{\"schemaVersion\":\"ckb-provider-transport-adapter-evidence-v1\"," +
+        "\"status\":\"audited\"," +
+        "\"mode\":\"audited_local_compatibility_adapter_v1\"," +
+        "\"endpoint\":\"http://127.0.0.1:18992\"," +
+        "\"upstreamProvider\":\"openai-compatible\"," +
+        "\"upstreamBaseUrl\":\"https://provider.example/v1\"," +
+        "\"behavior\":\"remove_anthropic_metadata_user_id_only\"," +
+        "\"adapterImplementationHash\":\"${p6Hash("adapter-implementation")}\"," +
+        "\"containsCredentials\":false}"
 }
 
 private class P6AuthorityBundleFixture {
