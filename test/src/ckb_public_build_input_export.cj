@@ -157,8 +157,12 @@ private func ckbExportPrivateAuthorityIdentity(options: CkbPublicBuildInputExpor
         policy.toArray(), roots[1], routes.toArray(), path[1])
     let parsedEval = parseCkbReproCliEvalSupportBytes(eval[1])
     let parsedLeakage = parseCkbReproCliLeakageAuthorityBytes(leakage[1])
-    if (!declared[0].ok || !parsedPath[0].ok || !parsedEval[0].ok ||
-        !parsedLeakage[0].ok) {
+    if (!declared[0].ok ||
+        declared[1].localRootMap != "private-authority/local-roots.json" ||
+        declared[1].pathContext != "private-authority/path-context.json" ||
+        declared[1].evalSupport != "private-authority/eval-support.json" ||
+        declared[1].leakageAuthority != "private-authority/leakage.json" ||
+        !parsedPath[0].ok || !parsedEval[0].ok || !parsedLeakage[0].ok) {
         return (false, "public_build_input_private_authority_invalid", "")
     }
     let composed = composeCkbReproCliPrivateBuildAuthority(parsedEval[1],
