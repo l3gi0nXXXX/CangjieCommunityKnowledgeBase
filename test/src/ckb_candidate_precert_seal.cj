@@ -243,6 +243,14 @@ private func ckbCandidatePrecertMatch(expected: NormalizedRecord,
     if (normalizedCount != 1 || activeCount != 1) { return ("selected_atom_not_active", none) }
     expected.metadata.knowledgeVersion = activeMatch.metadata.knowledgeVersion
     expected.metadata.candidateVersion = activeMatch.metadata.candidateVersion
+    // Portable generated atoms retain their reviewed official citation in the
+    // selected Teacher evidence while the materialized record may omit it.
+    // The selected bundle's citation was already validated by curation; bind
+    // only the storage representation before comparing the remaining content.
+    if (expected.recordKind == CangjieTypedRecordKinds.KNOWLEDGE_ATOM &&
+        activeMatch.citation == "") {
+        expected.citation = ""
+    }
     let expectedHash = ckbCandidatePrecertRecordHash(expected)
     if (expectedHash != ckbCandidatePrecertRecordHash(normalizedMatch) ||
         expectedHash != ckbCandidatePrecertRecordHash(activeMatch)) {

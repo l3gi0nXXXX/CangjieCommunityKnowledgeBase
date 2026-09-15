@@ -131,6 +131,19 @@ public class CkbCandidatePrecertSealTest {
     }
 
     @TestCase
+    public func s2Pos02PortableAtomMayOmitStoredCitation(): Unit {
+        let root = r6PrecertRoot("portable-citation")
+        let selected = r6PrecertCandidates(1)
+        let store = r6PrecertStore(root, selected,
+            portableCitation: true)
+        let result = r6PrecertRun(store, selected, "${root}/precert")
+        @Expect(result.ok, true)
+        @Expect(result.diagnostic, "ok")
+        @Expect(result.selectedCount, 1)
+        @Expect(result.atomTestCount, 3)
+    }
+
+    @TestCase
     public func s2Neg01TamperMissingAuthorityAndCandidateDriftFailClosed(): Unit {
         let root = r6PrecertRoot("neg")
         let selected = r6PrecertCandidates(1)
@@ -591,10 +604,13 @@ private func r6PrecertRun(store: FileKnowledgeStore, selected: String, output: S
 }
 
 private func r6PrecertStore(root: String, selected: String, authority!: Bool = true,
-    activeEval!: Bool = false): FileKnowledgeStore {
+    activeEval!: Bool = false, portableCitation!: Bool = false): FileKnowledgeStore {
     if (!exists(Path(root))) { Directory.create(Path(root), recursive: true) }
     let parsed = parseBenchmarkGapInputsJsonl(selected); let curated = curateBenchmarkGapRecords(parsed.inputs)
     let records = curated.records
+    if (portableCitation) {
+        for (record in records) { record.citation = "" }
+    }
     if (activeEval) {
         let eval = NormalizedRecord(); eval.sourceId = "eval-visible"; eval.recordKind = CangjieTypedRecordKinds.EVAL_SUPPORT
         eval.title = "Visible eval"; eval.chunk = "public"; eval.metadata.sourceSet = CangjieSourceSets.EVAL_SUPPORT
