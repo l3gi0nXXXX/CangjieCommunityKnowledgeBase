@@ -343,7 +343,9 @@ public class CkbNativeP8OwnedLocalLifecycle <: CkbP8OwnedLocalLifecycle {
     private func waitReady(url: String, expectedVersion: String,
         checkVersion: Bool): CkbReproContractResult {
         var attempts: Int64 = 0
-        while (attempts < 600) {
+        let attemptLimit = p8OwnedReadinessAttemptLimit(
+            this.authority.timeoutMillis)
+        while (attempts < attemptLimit) {
             if (checkVersion) {
                 match (this.service) {
                     case Some(process) => if (!process.alive()) {
@@ -367,11 +369,16 @@ public class CkbNativeP8OwnedLocalLifecycle <: CkbP8OwnedLocalLifecycle {
                 return p8OwnedFailure("p8_ckb_service_identity_mismatch")
             }
             attempts += 1
-            if (attempts < 600) { sleep(Duration.millisecond * 50) }
+            if (attempts < attemptLimit) { sleep(Duration.millisecond * 50) }
         }
         p8OwnedFailure(if (checkVersion) { "p8_ckb_service_not_ready" }
             else { "p8_qdrant_not_ready" })
     }
+}
+
+private func p8OwnedReadinessAttemptLimit(timeoutMillis: Int64): Int64 {
+    if (timeoutMillis <= 50) { return 1 }
+    (timeoutMillis + 49) / 50
 }
 
 public func buildCkbP8OwnedMcpStdioSpec(

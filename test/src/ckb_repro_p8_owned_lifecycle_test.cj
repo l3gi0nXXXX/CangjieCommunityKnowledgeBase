@@ -176,6 +176,32 @@ public class CkbReproP8OwnedLifecycleTest {
     }
 
     @TestCase
+    public func serviceReadinessUsesConfiguredTimeoutBudget(): Unit {
+        let fixture = p8LifecycleFixture("ready-timeout-budget")
+        fixture.authority.timeoutMillis = 100
+        let process = P8FakeOwnedProcess()
+        let commands = P8FakeOwnedCommandExecutor()
+        p8QueueQdrantSuccess(commands, fixture)
+        commands.process = Some<CkbP8OwnedProcessHandle>(process)
+        let readiness = P8FakeOwnedReadinessProbe()
+        readiness.responses.add(p8ReadyUnavailable())
+        readiness.responses.add(p8Ready(200, "ready".toArray()))
+        readiness.responses.add(p8ReadyUnavailable())
+        let lifecycle = CkbNativeP8OwnedLocalLifecycle(fixture.authority,
+            fixture.qdrant, commandExecutor: commands,
+            readinessProbe: readiness)
+
+        @Expect(lifecycle.startQdrant(fixture.options).ok, true)
+        let callsBeforeService = readiness.calls
+        @Expect(lifecycle.startParityService(fixture.options.runtimeRoot,
+            fixture.knowledgeVersion).diagnostic,
+            "p8_ckb_service_not_ready")
+        @Expect(readiness.calls - callsBeforeService, 3)
+        @Expect(process.stopCalls, 1)
+        p8RemoveFixture(fixture.root)
+    }
+
+    @TestCase
     public func cleanupContinuesAfterEachIndependentFailure(): Unit {
         let fixture = p8LifecycleFixture("cleanup")
         let commands = P8FakeOwnedCommandExecutor()
@@ -304,9 +330,11 @@ private class P8FakeOwnedProcess <: CkbP8OwnedProcessHandle {
 
 private class P8FakeOwnedReadinessProbe <: CkbP8OwnedReadinessProbe {
     let responses = ArrayList<CkbP8OwnedReadinessResponse>()
+    var calls: Int64 = 0
     public init() {}
     public func get(url: String, timeoutMillis: Int64,
         maxBytes: Int64): CkbP8OwnedReadinessResponse {
+        this.calls += 1
         if (this.responses.size == 0) { return p8ReadyUnavailable() }
         this.responses.remove(at: 0)
     }
