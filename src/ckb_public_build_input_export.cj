@@ -137,7 +137,8 @@ public func validateCkbPublicBuildInputBaseAuthority(snapshot: ActiveSnapshot,
 }
 
 private func ckbExportPrivateAuthorityIdentity(options: CkbPublicBuildInputExportOptions,
-    policy: String, routes: String): (Bool, String, String) {
+    policy: String, routes: String): (Bool, String, String, CkbPortablePathContext) {
+    let empty = CkbPortablePathContext()
     let root = Path(options.privateAuthorityRoot)
     let build = ckbReproReadSingleFileNoFollow(
         root.join("build-authority.json").toString(), 64 * 1024)
@@ -150,7 +151,7 @@ private func ckbExportPrivateAuthorityIdentity(options: CkbPublicBuildInputExpor
     let leakage = ckbReproReadSingleFileNoFollow(
         root.join("leakage.json").toString(), 16 * 1024 * 1024)
     if (!build[0] || !roots[0] || !path[0] || !eval[0] || !leakage[0]) {
-        return (false, "public_build_input_private_authority_unreadable", "")
+        return (false, "public_build_input_private_authority_unreadable", "", empty)
     }
     let declared = parseCkbReproCliPrivateAuthority(build[1], "p4-build")
     let parsedPath = parseCkbReproCliPathContextBytes(
@@ -163,19 +164,21 @@ private func ckbExportPrivateAuthorityIdentity(options: CkbPublicBuildInputExpor
         declared[1].evalSupport != "private-authority/eval-support.json" ||
         declared[1].leakageAuthority != "private-authority/leakage.json" ||
         !parsedPath[0].ok || !parsedEval[0].ok || !parsedLeakage[0].ok) {
-        return (false, "public_build_input_private_authority_invalid", "")
+        return (false, "public_build_input_private_authority_invalid", "", empty)
     }
     let composed = composeCkbReproCliPrivateBuildAuthority(parsedEval[1],
         parsedLeakage[1], parsedPath[1], options.buildTemporaryRoot,
         options.buildOutputRoot)
     if (!composed[0].ok) {
-        return (false, composed[0].diagnostic, "")
+        return (false, composed[0].diagnostic, "", empty)
     }
-    (true, "ok", ckbReproPrivateBuildAuthorityIdentity(composed[1]))
+    (true, "ok", ckbReproPrivateBuildAuthorityIdentity(composed[1]),
+        composed[1].pathContext)
 }
 
 private func ckbExportRebuiltInventory(lock: CkbReproSourceLock,
-    materials: CkbReproSourceMaterialsManifest, temporaryBase: String):
+    materials: CkbReproSourceMaterialsManifest, context: CkbPortablePathContext,
+    temporaryBase: String):
     (Bool, String, String, String, Int64) {
     let sourceCache = temporaryBase + ".inventory-source-cache"
     let ownedRoot = temporaryBase + ".inventory-owned-sources"
@@ -226,10 +229,16 @@ private func ckbExportRebuiltInventory(lock: CkbReproSourceLock,
                 case None => return (false,
                     "public_build_input_inventory_source_missing:${record.sourceSet}:${record.sourceFamily}:${record.sourceRef}:${record.path}", "", "", 0)
             }
+            let normalized = normalizeCkbTypedRecordPortablePaths(record, context)
+            if (!normalized.ok) {
+                return (false, normalized.diagnostic, "", "", 0)
+            }
             let row = CkbReproKnowledgeInventoryRow()
-            row.identity = ckbReproPublicTypedRecordIdentity(record)
-            row.sourceId = source.sourceId; row.recordKind = record.recordKind
-            row.portableLocator = record.path; row.sourceType = source.sourceType
+            row.identity = ckbReproPublicTypedRecordIdentity(normalized.record)
+            row.sourceId = source.sourceId
+            row.recordKind = normalized.record.recordKind
+            row.portableLocator = normalized.record.path
+            row.sourceType = source.sourceType
             row.license = source.license
             row.sourceLockEntryHash = canonicalCkbReproSourceLockEntryHash(source)
             if (identities.contains(row.identity)) {
@@ -248,10 +257,14 @@ private func ckbExportRebuiltInventory(lock: CkbReproSourceLock,
                 case None => return (false,
                     "public_build_input_inventory_source_missing:${record.metadata.path}", "", "", 0)
             }
+            let normalized = normalizeCkbRawRecordPortablePaths(record, context)
+            if (!normalized.ok) {
+                return (false, normalized.diagnostic, "", "", 0)
+            }
             let row = CkbReproKnowledgeInventoryRow()
-            row.identity = ckbReproPublicRawRecordIdentity(record)
+            row.identity = ckbReproPublicRawRecordIdentity(normalized.record)
             row.sourceId = source.sourceId; row.recordKind = "raw"
-            row.portableLocator = record.metadata.path
+            row.portableLocator = normalized.record.metadata.path
             row.sourceType = source.sourceType; row.license = source.license
             row.sourceLockEntryHash = canonicalCkbReproSourceLockEntryHash(source)
             if (identities.contains(row.identity)) {
@@ -313,15 +326,6 @@ public func exportCkbPublicBuildInputs(options: CkbPublicBuildInputExportOptions
         out.diagnostic = "public_build_input_source_lock_invalid"; return out
     }
     let materialText = renderCkbSourceMaterialsManifest(material)
-    let rebuilt = ckbExportRebuiltInventory(loaded.sourceLock, material,
-        options.outputRoot)
-    if (!rebuilt[0] || rebuilt[4] != parsed[1].expectedRawCount + 1) {
-        out.diagnostic = if (!rebuilt[0]) { rebuilt[1] }
-            else { "public_build_input_inventory_count_mismatch" }
-        return out
-    }
-    let inventoryText = rebuilt[2]
-    let selectionText = rebuilt[3]
     let policyText = renderCkbPortablePathPolicy(loaded.portablePolicy)
     let routesText = renderCkbReproApiRoutes(loaded.apiRoutes)
     let privateAuthority = ckbExportPrivateAuthorityIdentity(
@@ -329,6 +333,15 @@ public func exportCkbPublicBuildInputs(options: CkbPublicBuildInputExportOptions
     if (!privateAuthority[0]) {
         out.diagnostic = privateAuthority[1]; return out
     }
+    let rebuilt = ckbExportRebuiltInventory(loaded.sourceLock, material,
+        privateAuthority[3], options.outputRoot)
+    if (!rebuilt[0] || rebuilt[4] != parsed[1].expectedRawCount + 1) {
+        out.diagnostic = if (!rebuilt[0]) { rebuilt[1] }
+            else { "public_build_input_inventory_count_mismatch" }
+        return out
+    }
+    let inventoryText = rebuilt[2]
+    let selectionText = rebuilt[3]
     let contract = CkbReproBuildContract()
     contract.schemaVersion = "ckb-repro-build-contract-v1"
     contract.candidateVersion = options.candidateVersion
