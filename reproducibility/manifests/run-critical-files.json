@@ -46,7 +46,7 @@
     {"path":"src/ckb_portable_vector_build.cj","status":"present","sha256":"sha256:b09dab5bbc42c362d7cd810f907e31a8593171ebe03d8af776fd7c4f5be7fa5f"},
     {"path":"src/ckb_repro_build.cj","status":"present","sha256":"sha256:d11ceb600241be56ba9deab6f8d7b5ed7b857cecfc216e852a3722ed0ddda9c2"},
     {"path":"src/ckb_repro_build_inputs.cj","status":"present","sha256":"sha256:44bbe7594f93b571c4a334a6b36b7a462270f3e743078ad254bf30ee8bbb1091"},
-    {"path":"src/ckb_public_build_input_export.cj","status":"present","sha256":"sha256:38f718e2d440c9c68c4126ac38d8b37ccb6b2fd263bd3bea8cd2845a599a9e76"},
+    {"path":"src/ckb_public_build_input_export.cj","status":"present","sha256":"sha256:cfe846aefcf224187b9b45782bb05df2ecbb06628f7d56a81b300f347820b123"},
     {"path":"src/ckb_pinned_source_backend.cj","status":"present","sha256":"sha256:c8c5dfda1219365bd391717073400eed8a0a15564b5bd9d73321d4bfb289ae47"},
     {"path":"src/ckb_public_evidence.cj","status":"present","sha256":"sha256:9f10dcce644a5da6eb7850e56aa49d62fb27413aab4655d55e9aa130ccbe0c0c"},
     {"path":"src/ckb_repro_cli_composition.cj","status":"present","sha256":"sha256:1f43c7994b70d805345274fddcb1b8b340c52630ee3ea690fb61823e3f154659"},
