@@ -1,7 +1,8 @@
 public package cangjie_community_knowledge_base_test
 
 import std.collection.{ArrayList, HashSet}
-import std.fs.{File, FileInfo, Path, canonicalize, exists, rename}
+import std.convert.Parsable
+import std.fs.{Directory, File, FileInfo, Path, canonicalize, exists, rename, remove}
 import stdx.encoding.json.*
 
 // File-only control plane for the P6 seal.  The manifest contains paths and
@@ -81,16 +82,99 @@ private func ckbControlInt(o:JsonObject,k:String):Int64{o.get(k).getOrThrow().as
 private func ckbControlBool(o:JsonObject,k:String):Bool{o.get(k).getOrThrow().asBool().getValue()}
 private func ckbControlS4CapabilityDiagnostic(o:JsonObject,raw:String):String{let parsed=parseCkbS4ProviderPromptCapability(raw.toArray(),ckbControlString(o,"modelVersion"),"");if(!parsed.ok||ckbControlInt(o,"effectivePromptByteBudget")<1||ckbControlInt(o,"effectivePromptByteBudget")>parsed.maxPromptBytes){"provider_prompt_capability_binding_invalid"}else{"ok"}}
 public func ckbStudentCompletionCommandHash(model:String):String{benchmarkGapSha256(ckbAbcdeCertificationClaudeCommand("/CKB/GROUP","/CKB/HOME","/CKB/PROFILE","/CKB/RUNTIME",model,"/CKB/TRANSCRIPT","/CKB/STDERR"))}
+
+public class CkbStudentValidationContractWriteOptions {
+    public var outputRoot="";public var provider="";public var modelVersion="";public var claudeCodeVersion=""
+    public var certificationTransport="";public var transportRetryBudget:Int64 = -1;public var modelTimeoutSeconds:Int64 = -1
+    public var effectivePromptByteBudget:Int64 = -1;public var samplingCapabilityPath="";public var expectedSamplingCapabilityHash=""
+    public var runtimeConfigPath="";public var expectedRuntimeConfigHash="";public var providerPromptCapabilityPath=""
+    public var expectedProviderPromptCapabilityHash="";public var providerRuntimeExecutablePath="";public var expectedRuntimeExecutableHash=""
+    public var json=false;public var diagnostic="not_parsed";public init(){}
+}
+
+public class CkbStudentValidationContractWriteExecution {
+    public var ok=false;public var exitCode:Int64=2;public var diagnostic="not_run";public var output=""
+    public var completionControlHash="";public var providerIdentityHash="";public init(){}
+}
+
+public func parseCkbStudentValidationContractWriteOptions(args:Array<String>):CkbStudentValidationContractWriteOptions {
+    let out=CkbStudentValidationContractWriteOptions();let seen=HashSet<String>();var command=false;var i:Int64=0
+    while(i<args.size){let name=args[i]
+        if(name=="cangjie-student-validation-contract-write"&&!command){command=true;i+=1;continue}
+        if(name=="--json"){if(seen.contains(name)){out.diagnostic="duplicate_argument:${name}";return out};seen.add(name);out.json=true;i+=1;continue}
+        if(name=="--store"){if(seen.contains(name)){out.diagnostic="duplicate_argument:${name}";return out};if(i+1>=args.size||args[i+1].startsWith("--")){out.diagnostic="missing_argument_value:${name}";return out};seen.add(name);i+=2;continue}
+        if(!["--output-root","--provider","--model-version","--claude-code-version","--certification-transport","--transport-retry-budget","--model-timeout-seconds","--effective-prompt-byte-budget","--sampling-capability","--expected-sampling-capability-hash","--runtime-config","--expected-runtime-config-hash","--provider-prompt-capability","--expected-provider-prompt-capability-hash","--provider-runtime","--expected-runtime-executable-hash"].contains(name)){out.diagnostic="unknown_argument:${name}";return out}
+        if(seen.contains(name)){out.diagnostic="duplicate_argument:${name}";return out};if(i+1>=args.size||args[i+1].startsWith("--")){out.diagnostic="missing_argument_value:${name}";return out};seen.add(name);let value=args[i+1]
+        if(name=="--output-root"){out.outputRoot=value}else if(name=="--provider"){out.provider=value}else if(name=="--model-version"){out.modelVersion=value}else if(name=="--claude-code-version"){out.claudeCodeVersion=value}else if(name=="--certification-transport"){out.certificationTransport=value}else if(name=="--transport-retry-budget"){out.transportRetryBudget=try{Int64.parse(value)}catch(_:Exception){-1}}else if(name=="--model-timeout-seconds"){out.modelTimeoutSeconds=try{Int64.parse(value)}catch(_:Exception){-1}}else if(name=="--effective-prompt-byte-budget"){out.effectivePromptByteBudget=try{Int64.parse(value)}catch(_:Exception){-1}}else if(name=="--sampling-capability"){out.samplingCapabilityPath=value}else if(name=="--expected-sampling-capability-hash"){out.expectedSamplingCapabilityHash=value}else if(name=="--runtime-config"){out.runtimeConfigPath=value}else if(name=="--expected-runtime-config-hash"){out.expectedRuntimeConfigHash=value}else if(name=="--provider-prompt-capability"){out.providerPromptCapabilityPath=value}else if(name=="--expected-provider-prompt-capability-hash"){out.expectedProviderPromptCapabilityHash=value}else if(name=="--provider-runtime"){out.providerRuntimeExecutablePath=value}else{out.expectedRuntimeExecutableHash=value};i+=2
+    }
+    if(!command){out.diagnostic="command_required";return out}
+    for(item in [("--output-root",out.outputRoot),("--provider",out.provider),("--model-version",out.modelVersion),("--claude-code-version",out.claudeCodeVersion),("--certification-transport",out.certificationTransport),("--sampling-capability",out.samplingCapabilityPath),("--expected-sampling-capability-hash",out.expectedSamplingCapabilityHash),("--runtime-config",out.runtimeConfigPath),("--expected-runtime-config-hash",out.expectedRuntimeConfigHash),("--provider-prompt-capability",out.providerPromptCapabilityPath),("--expected-provider-prompt-capability-hash",out.expectedProviderPromptCapabilityHash),("--provider-runtime",out.providerRuntimeExecutablePath),("--expected-runtime-executable-hash",out.expectedRuntimeExecutableHash)]){if(item[1].isEmpty()){out.diagnostic="required_argument_missing:${item[0]}";return out}}
+    if(out.transportRetryBudget<0){out.diagnostic="required_or_invalid_argument:--transport-retry-budget";return out};if(out.modelTimeoutSeconds<0){out.diagnostic="required_or_invalid_argument:--model-timeout-seconds";return out};if(out.effectivePromptByteBudget<0){out.diagnostic="required_or_invalid_argument:--effective-prompt-byte-budget";return out};out.diagnostic="ok";out
+}
+
+private func ckbStudentValidationContractOutputDiagnostic(path:String):String {
+    if(path.isEmpty()||!Path(path).isAbsolute()||exists(Path(path))){return "immutable_output_conflict"};let parent=Path(path).parent
+    try{let info=FileInfo(parent);if(info.isSymbolicLink()||!info.isDirectory()||canonicalize(parent).toString()!=parent.toString()||parent.join(Path(path).fileName).toString()!=path){return "artifact_output_invalid"};"ok"}catch(_:Exception){"artifact_output_invalid"}
+}
+
+private func ckbStudentValidationContractReadUtf8(path:String):(String,String) {
+    if(ckbControlFrozenPathDiagnostic(path,false)!="ok"){return("artifact_path_invalid","")}
+    try{let bytes=File.readFrom(Path(path));if(bytes.size<1||bytes.size>1024*1024){return("artifact_input_invalid","")};("ok",String.fromUtf8(bytes))}catch(_:Exception){("invalid_response_encoding","")}
+}
+
+public func validateCkbStudentValidationContractWriteOptions(options:CkbStudentValidationContractWriteOptions):String {
+    if(options.diagnostic!="ok"){return options.diagnostic};if(options.provider.toArray().size<1||options.provider.toArray().size>256||options.modelVersion.toArray().size<1||options.modelVersion.toArray().size>256||options.claudeCodeVersion.toArray().size<1||options.claudeCodeVersion.toArray().size>256){return "student_validation_identity_invalid"}
+    if(options.certificationTransport!=CkbAbcdeGroups.C&&options.certificationTransport!=CkbAbcdeGroups.D){return "certification_transport_invalid"};if(options.transportRetryBudget<0||options.transportRetryBudget>10){return "transport_retry_budget_invalid"};if(options.modelTimeoutSeconds<1||options.modelTimeoutSeconds>3600){return "model_timeout_invalid"};if(options.effectivePromptByteBudget<1){return "effective_prompt_budget_invalid"}
+    for(hash in [options.expectedSamplingCapabilityHash,options.expectedRuntimeConfigHash,options.expectedProviderPromptCapabilityHash,options.expectedRuntimeExecutableHash]){if(!ckbControlHash(hash)){return "expected_hash_invalid"}}
+    let outputDiagnostic=ckbStudentValidationContractOutputDiagnostic(options.outputRoot);if(outputDiagnostic!="ok"){return outputDiagnostic}
+    for(path in [options.samplingCapabilityPath,options.runtimeConfigPath,options.providerPromptCapabilityPath,options.providerRuntimeExecutablePath]){if(ckbControlFrozenPathDiagnostic(path,false)!="ok"){return "artifact_path_invalid"}}
+    "ok"
+}
+
+private func ckbStudentValidationContractFailure(diagnostic:String,json:Bool,exitCode:Int64):CkbStudentValidationContractWriteExecution {
+    let out=CkbStudentValidationContractWriteExecution();out.exitCode=exitCode;out.diagnostic=diagnostic;out.output=if(json){"{\"ok\":false,\"diagnostic\":\"${ckbControlEscape(diagnostic)}\",\"providerCalls\":0,\"modelCalls\":0,\"runnerCalls\":0}"}else{"Student validation contract write blocked: ${diagnostic}.\n"};out
+}
+
+private func ckbStudentValidationContractCleanup(path:Path):Unit {try{if(exists(path)){remove(path,recursive:true)}}catch(_:Exception){}}
+
+public func executeCkbStudentValidationContractWrite(options:CkbStudentValidationContractWriteOptions):CkbStudentValidationContractWriteExecution {
+    let checked=validateCkbStudentValidationContractWriteOptions(options);if(checked!="ok"){return ckbStudentValidationContractFailure(checked,options.json,if(options.diagnostic=="ok"){1}else{2})}
+    let sampling=ckbStudentValidationContractReadUtf8(options.samplingCapabilityPath);if(sampling[0]!="ok"){return ckbStudentValidationContractFailure(sampling[0],options.json,1)};let config=ckbStudentValidationContractReadUtf8(options.runtimeConfigPath);if(config[0]!="ok"){return ckbStudentValidationContractFailure(config[0],options.json,1)};let capability=ckbStudentValidationContractReadUtf8(options.providerPromptCapabilityPath);if(capability[0]!="ok"){return ckbStudentValidationContractFailure(capability[0],options.json,1)}
+    let samplingHash=benchmarkGapSha256(sampling[1]);let runtimeConfigHash=benchmarkGapSha256(config[1]);let capabilityHash=benchmarkGapSha256(capability[1]);let runtimeHash=try{ckbAbcdeBinaryHash(options.providerRuntimeExecutablePath)}catch(_:Exception){return ckbStudentValidationContractFailure("runtime_executable_unreadable",options.json,1)}
+    if(samplingHash!=options.expectedSamplingCapabilityHash||runtimeConfigHash!=options.expectedRuntimeConfigHash||capabilityHash!=options.expectedProviderPromptCapabilityHash||runtimeHash!=options.expectedRuntimeExecutableHash){return ckbStudentValidationContractFailure("artifact_hash_mismatch",options.json,1)}
+    for(path in [options.samplingCapabilityPath,options.runtimeConfigPath,options.providerPromptCapabilityPath,options.providerRuntimeExecutablePath]){if(ckbControlFrozenPathDiagnostic(path,false)!="ok"){return ckbStudentValidationContractFailure("artifact_path_drift",options.json,1)}}
+    let parsedCapability=parseCkbS4ProviderPromptCapability(capability[1].toArray(),options.modelVersion,"");if(!parsedCapability.ok||options.effectivePromptByteBudget>parsedCapability.maxPromptBytes){return ckbStudentValidationContractFailure("provider_prompt_capability_binding_invalid",options.json,1)}
+    let schemaHash=benchmarkGapSha256(ckbAbcdeCompletionOutputSchema());let completion=renderCkbStudentCompletionControl(options.certificationTransport,"completion-only-v1",1,schemaHash,samplingHash,options.effectivePromptByteBudget,options.transportRetryBudget,options.modelTimeoutSeconds,runtimeConfigHash,options.modelVersion);let completionHash=benchmarkGapSha256(completion);let identity=renderCkbStudentValidationProviderIdentity(options.provider,options.modelVersion,options.claudeCodeVersion,runtimeHash,completionHash,capabilityHash);let identityHash=benchmarkGapSha256(identity)
+    if(ckbControlContainsSecret(completion)||ckbControlContainsSecret(identity)){return ckbStudentValidationContractFailure("secret_artifact_forbidden",options.json,1)};if(ckbStudentCompletionControlDiagnostic(completion.toArray(),options.certificationTransport,"completion-only-v1",1,schemaHash,samplingHash,options.effectivePromptByteBudget,options.transportRetryBudget,options.modelTimeoutSeconds,runtimeConfigHash,options.modelVersion)!="ok"||ckbStudentValidationProviderIdentityDiagnostic(identity.toArray(),options.modelVersion,options.claudeCodeVersion,runtimeHash,completionHash,capabilityHash)!="ok"){return ckbStudentValidationContractFailure("generated_contract_invalid",options.json,1)}
+    let output=Path(options.outputRoot);let parent=output.parent;let parentIdentity=ckbReproDirectoryOwnershipIdentity(parent.toString());if(parentIdentity==""){return ckbStudentValidationContractFailure("artifact_output_invalid",options.json,1)};let stage=parent.join(".${output.fileName}.student-validation-${identityHash.replace("sha256:","")}")
+    if(exists(stage)){return ckbStudentValidationContractFailure("immutable_output_conflict",options.json,1)}
+    try{Directory.create(stage,recursive:false);File.writeTo(stage.join("completion-control.json"),completion.toArray());File.writeTo(stage.join("provider-identity.json"),identity.toArray());let completionRead=ckbStudentValidationContractReadUtf8(canonicalize(stage.join("completion-control.json")).toString());let identityRead=ckbStudentValidationContractReadUtf8(canonicalize(stage.join("provider-identity.json")).toString());if(completionRead[0]!="ok"||identityRead[0]!="ok"||completionRead[1]!=completion||identityRead[1]!=identity||ckbReproDirectoryOwnershipIdentity(parent.toString())!=parentIdentity||exists(output)){ckbStudentValidationContractCleanup(stage);return ckbStudentValidationContractFailure("contract_readback_failed",options.json,1)};rename(stage.toString(),to:output.toString(),overwrite:false);if(canonicalize(output).toString()!=options.outputRoot||ckbControlFrozenPathDiagnostic(output.join("completion-control.json").toString(),false)!="ok"||ckbControlFrozenPathDiagnostic(output.join("provider-identity.json").toString(),false)!="ok"||String.fromUtf8(File.readFrom(output.join("completion-control.json")))!=completion||String.fromUtf8(File.readFrom(output.join("provider-identity.json")))!=identity){return ckbStudentValidationContractFailure("contract_readback_failed",options.json,1)}}catch(_:Exception){ckbStudentValidationContractCleanup(stage);return ckbStudentValidationContractFailure(if(exists(output)){"immutable_output_conflict"}else{"contract_atomic_publish_failed"},options.json,1)}
+    let result=CkbStudentValidationContractWriteExecution();result.ok=true;result.exitCode=0;result.diagnostic="ok";result.completionControlHash=completionHash;result.providerIdentityHash=identityHash;result.output=if(options.json){"{\"ok\":true,\"completionControlHash\":\"${completionHash}\",\"providerIdentityHash\":\"${identityHash}\",\"providerCalls\":0,\"modelCalls\":0,\"runnerCalls\":0}"}else{"Student validation contract written. completionControlHash=${completionHash} providerIdentityHash=${identityHash} providerCalls=0 modelCalls=0 runnerCalls=0\n"};result
+}
+
+public func runCkbStudentValidationContractWriteCli(args:Array<String>):Int64 {
+    let options=parseCkbStudentValidationContractWriteOptions(args);let result=executeCkbStudentValidationContractWrite(options);print(result.output);result.exitCode
+}
+
+public func renderCkbStudentCompletionControl(transport:String,generationProtocol:String,
+    samplesPerCase:Int64,outputSchemaHash:String,samplingCapabilityHash:String,effectivePromptByteBudget:Int64,
+    transportRetryBudget:Int64,modelTimeoutSeconds:Int64,runtimeConfigHash:String,model:String):String{
+    "{\"schemaVersion\":\"ckb-student-completion-control-v1\",\"certificationTransport\":\"${ckbControlEscape(transport)}\",\"generationProtocol\":\"${ckbControlEscape(generationProtocol)}\",\"samplesPerCase\":${samplesPerCase},\"outputSchemaHash\":\"${outputSchemaHash}\",\"samplingCapabilityHash\":\"${samplingCapabilityHash}\",\"effectivePromptByteBudget\":${effectivePromptByteBudget},\"transportRetryBudget\":${transportRetryBudget},\"modelTimeoutSeconds\":${modelTimeoutSeconds},\"runtimeConfigHash\":\"${runtimeConfigHash}\",\"completionCommandHash\":\"${ckbStudentCompletionCommandHash(model)}\"}\n"
+}
 public func ckbStudentCompletionControlDiagnostic(bytes:Array<UInt8>,transport:String,generationProtocol:String,
     samplesPerCase:Int64,outputSchemaHash:String,samplingCapabilityHash:String,effectivePromptByteBudget:Int64,
     transportRetryBudget:Int64,modelTimeoutSeconds:Int64,runtimeConfigHash:String,model:String):String{
     let raw=try{String.fromUtf8(bytes)}catch(_:Exception){return "student_completion_control_invalid"}
-    try{let object=JsonValue.fromStr(raw.trimAscii()).asObject();let canonical="{\"schemaVersion\":\"ckb-student-completion-control-v1\",\"certificationTransport\":\"${ckbControlEscape(transport)}\",\"generationProtocol\":\"${generationProtocol}\",\"samplesPerCase\":${samplesPerCase},\"outputSchemaHash\":\"${outputSchemaHash}\",\"samplingCapabilityHash\":\"${samplingCapabilityHash}\",\"effectivePromptByteBudget\":${effectivePromptByteBudget},\"transportRetryBudget\":${transportRetryBudget},\"modelTimeoutSeconds\":${modelTimeoutSeconds},\"runtimeConfigHash\":\"${runtimeConfigHash}\",\"completionCommandHash\":\"${ckbStudentCompletionCommandHash(model)}\"}\n";if(object.getFields().size==11&&raw==canonical){"ok"}else{"student_completion_control_invalid"}}catch(_:Exception){"student_completion_control_invalid"}
+    try{let object=JsonValue.fromStr(raw.trimAscii()).asObject();let canonical=renderCkbStudentCompletionControl(transport,generationProtocol,samplesPerCase,outputSchemaHash,samplingCapabilityHash,effectivePromptByteBudget,transportRetryBudget,modelTimeoutSeconds,runtimeConfigHash,model);if(object.getFields().size==11&&raw==canonical){"ok"}else{"student_completion_control_invalid"}}catch(_:Exception){"student_completion_control_invalid"}
+}
+public func renderCkbStudentValidationProviderIdentity(provider:String,model:String,claudeCodeVersion:String,
+    runtimeExecutableHash:String,completionControlHash:String,providerPromptCapabilityHash:String):String{
+    "{\"schemaVersion\":\"ckb-student-validation-provider-identity-v1\",\"provider\":\"${ckbControlEscape(provider)}\",\"model\":\"${ckbControlEscape(model)}\",\"claudeCodeVersion\":\"${ckbControlEscape(claudeCodeVersion)}\",\"runtimeExecutableHash\":\"${runtimeExecutableHash}\",\"completionControlHash\":\"${completionControlHash}\",\"providerPromptCapabilityHash\":\"${providerPromptCapabilityHash}\"}\n"
 }
 public func ckbStudentValidationProviderIdentityDiagnostic(bytes:Array<UInt8>,model:String,claudeCodeVersion:String,
     runtimeExecutableHash:String,completionControlHash:String,providerPromptCapabilityHash:String):String{
     let raw=try{String.fromUtf8(bytes)}catch(_:Exception){return "student_validation_identity_invalid"}
-    try{let object=JsonValue.fromStr(raw.trimAscii()).asObject();let canonical="{\"schemaVersion\":\"ckb-student-validation-provider-identity-v1\",\"provider\":\"${ckbControlEscape(ckbControlString(object,"provider"))}\",\"model\":\"${ckbControlEscape(model)}\",\"claudeCodeVersion\":\"${ckbControlEscape(claudeCodeVersion)}\",\"runtimeExecutableHash\":\"${runtimeExecutableHash}\",\"completionControlHash\":\"${completionControlHash}\",\"providerPromptCapabilityHash\":\"${providerPromptCapabilityHash}\"}\n";if(object.getFields().size==7&&ckbControlString(object,"provider")!=""&&ckbControlHash(runtimeExecutableHash)&&raw==canonical){"ok"}else{"student_validation_identity_invalid"}}catch(_:Exception){"student_validation_identity_invalid"}
+    try{let object=JsonValue.fromStr(raw.trimAscii()).asObject();let canonical=renderCkbStudentValidationProviderIdentity(ckbControlString(object,"provider"),model,claudeCodeVersion,runtimeExecutableHash,completionControlHash,providerPromptCapabilityHash);if(object.getFields().size==7&&ckbControlString(object,"provider")!=""&&ckbControlHash(runtimeExecutableHash)&&raw==canonical){"ok"}else{"student_validation_identity_invalid"}}catch(_:Exception){"student_validation_identity_invalid"}
 }
 private func ckbControlStudentValidationBindingDiagnostic(o:JsonObject,providerRaw:String,completionRaw:String,capabilityRaw:String,contextPath:String):String{
     try{let completionDiagnostic=ckbStudentCompletionControlDiagnostic(completionRaw.toArray(),ckbControlString(o,"certificationTransport"),ckbControlString(o,"generationProtocol"),ckbControlInt(o,"samplesPerCase"),benchmarkGapSha256(ckbAbcdeCompletionOutputSchema()),benchmarkGapSha256(ckbControlRead(ckbControlString(o,"samplingCapabilityPath"))),ckbControlInt(o,"effectivePromptByteBudget"),ckbControlInt(o,"transportRetryBudget"),ckbControlInt(o,"modelTimeoutSeconds"),benchmarkGapSha256(ckbControlRead(ckbControlString(o,"certificationConfigPath"))),ckbControlString(o,"modelVersion"));if(completionDiagnostic!="ok"||benchmarkGapSha256(completionRaw)!=ckbControlString(o,"completionControlHash")){return "student_completion_control_invalid"};let identityDiagnostic=ckbStudentValidationProviderIdentityDiagnostic(providerRaw.toArray(),ckbControlString(o,"modelVersion"),ckbControlString(o,"claudeCodeVersion"),ckbAbcdeBinaryHash(ckbControlString(o,"providerRuntimeExecutablePath")),benchmarkGapSha256(completionRaw),benchmarkGapSha256(capabilityRaw));if(identityDiagnostic!="ok"){return identityDiagnostic};ckbStudentContextValidationIdentityDiagnostic(Path(contextPath).parent.toString(),ckbControlString(o,"studentContextCandidateRoot"),ckbControlString(o,"studentContextCandidateSetHash"),benchmarkGapSha256(providerRaw),ckbControlString(o,"modelVersion"))}catch(_:Exception){"student_validation_identity_invalid"}

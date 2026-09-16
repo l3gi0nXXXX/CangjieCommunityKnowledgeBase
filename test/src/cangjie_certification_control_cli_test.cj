@@ -162,9 +162,84 @@ public class CangjieCertificationControlCliTest {
         let jsonFixture=ckbPreflightStoreRouteFixture();@Expect(jsonFixture.ready,true)
         if(jsonFixture.ready){let machine=ckbStoreRouteRunCli(["--store",jsonFixture.frozenStorePath,"cangjie-certification-preflight","--control-manifest",jsonFixture.controlPath,"--json"]);@Expect(machine.exitCode,0);@Expect(machine.stdoutText.contains("\"ok\":true"),true);@Expect(machine.stdoutText.contains("\"preflightPath\":"),true);@Expect(machine.stdoutText.contains("\"runManifestPath\":"),true)}
     }
+
+    // SVCW-UT-01 / SVCW-POS-01
+    @TestCase
+    public func studentValidationContractWriterProducesCanonicalRetryTwoArtifacts(): Unit {
+        let fixture=ckbSvcwFixture("positive-资料🙂");let result=executeCkbStudentValidationContractWrite(fixture.options)
+        @Expect(result.ok,true);@Expect(result.exitCode,Int64(0));@Expect(result.diagnostic,"ok")
+        let completion=String.fromUtf8(File.readFrom(Path(fixture.options.outputRoot).join("completion-control.json")))
+        let identity=String.fromUtf8(File.readFrom(Path(fixture.options.outputRoot).join("provider-identity.json")))
+        let schemaHash=benchmarkGapSha256(ckbAbcdeCompletionOutputSchema())
+        @Expect(completion,renderCkbStudentCompletionControl(CkbAbcdeGroups.D,"completion-only-v1",1,schemaHash,fixture.options.expectedSamplingCapabilityHash,188416,2,600,fixture.options.expectedRuntimeConfigHash,"GLM-5.2"))
+        @Expect(result.completionControlHash,benchmarkGapSha256(completion));@Expect(result.providerIdentityHash,benchmarkGapSha256(identity))
+        @Expect(ckbStudentCompletionControlDiagnostic(completion.toArray(),CkbAbcdeGroups.D,"completion-only-v1",1,schemaHash,fixture.options.expectedSamplingCapabilityHash,188416,2,600,fixture.options.expectedRuntimeConfigHash,"GLM-5.2"),"ok")
+        @Expect(ckbStudentValidationProviderIdentityDiagnostic(identity.toArray(),"GLM-5.2","2.1.221",fixture.options.expectedRuntimeExecutableHash,result.completionControlHash,fixture.options.expectedProviderPromptCapabilityHash),"ok")
+        @Expect(result.output.contains("\"providerCalls\":0"),true);@Expect(result.output.contains("\"modelCalls\":0"),true);@Expect(result.output.contains("\"runnerCalls\":0"),true)
+    }
+
+    // SVCW-NEG-01
+    @TestCase
+    public func studentValidationContractWriterRejectsBudgetIdentityPathHashAndOutputDrift(): Unit {
+        let budget=ckbSvcwFixture("bad-budget");budget.options.transportRetryBudget=11
+        @Expect(executeCkbStudentValidationContractWrite(budget.options).diagnostic,"transport_retry_budget_invalid")
+        let hash=ckbSvcwFixture("hash-drift");hash.options.expectedRuntimeConfigHash=benchmarkGapSha256("drift")
+        @Expect(executeCkbStudentValidationContractWrite(hash.options).diagnostic,"artifact_hash_mismatch")
+        let identity=ckbSvcwFixture("identity-drift");let wrong=ckbSvcwCapability("other-model");File.writeTo(Path(identity.options.providerPromptCapabilityPath),wrong.toArray());identity.options.expectedProviderPromptCapabilityHash=benchmarkGapSha256(wrong)
+        @Expect(executeCkbStudentValidationContractWrite(identity.options).diagnostic,"provider_prompt_capability_binding_invalid")
+        let path=ckbSvcwFixture("path-drift");path.options.runtimeConfigPath="relative-runtime.conf"
+        @Expect(executeCkbStudentValidationContractWrite(path.options).diagnostic,"artifact_path_invalid")
+        let conflict=ckbSvcwFixture("output-conflict");@Expect(executeCkbStudentValidationContractWrite(conflict.options).ok,true)
+        @Expect(executeCkbStudentValidationContractWrite(conflict.options).diagnostic,"immutable_output_conflict")
+    }
+
+    // SVCW-BND-01
+    @TestCase
+    public func studentValidationContractWriterHandlesUtf8EncodingSymlinkAndSecretsFailClosed(): Unit {
+        let utf8=ckbSvcwFixture("utf8-中文🙂");utf8.options.provider="供应商🙂"
+        let passed=executeCkbStudentValidationContractWrite(utf8.options);@Expect(passed.ok,true)
+        @Expect(String.fromUtf8(File.readFrom(Path(utf8.options.outputRoot).join("provider-identity.json"))).contains("供应商🙂"),true)
+        let invalid=ckbSvcwFixture("invalid-encoding");File.writeTo(Path(invalid.options.samplingCapabilityPath),[UInt8(0xff),UInt8(0xfe)])
+        @Expect(executeCkbStudentValidationContractWrite(invalid.options).diagnostic,"invalid_response_encoding")
+        let linked=ckbSvcwFixture("symlink-input");let link=Path(linked.root).join("sampling-link.json")
+        @Expect(launch("/bin/ln",["-s",linked.options.samplingCapabilityPath,link.toString()]).wait(),0);linked.options.samplingCapabilityPath=link.toString()
+        @Expect(executeCkbStudentValidationContractWrite(linked.options).diagnostic,"artifact_path_invalid")
+        let secret=ckbSvcwFixture("secret");secret.options.provider="Bearer private-value"
+        let blocked=executeCkbStudentValidationContractWrite(secret.options);@Expect(blocked.diagnostic,"secret_artifact_forbidden");@Expect(blocked.output.contains("private-value"),false);@Expect(exists(Path(secret.options.outputRoot)),false)
+    }
+
+    // SVCW-HIST-01
+    @TestCase
+    public func studentValidationContractWriterRoutesThroughProductionCliWithoutChangingLegacyValidators(): Unit {
+        let fixture=ckbSvcwFixture("production-route");let cli=ckbStoreRouteRunCli(ckbSvcwArgs(fixture.options))
+        @Expect(cli.exitCode,0);@Expect(cli.stdoutText.contains("\"ok\":true"),true);@Expect(cli.stdoutText.contains("\"providerCalls\":0"),true)
+        let completion=String.fromUtf8(File.readFrom(Path(fixture.options.outputRoot).join("completion-control.json")))
+        @Expect(completion.contains("\"transportRetryBudget\":2"),true)
+        @Expect(ckbStudentCompletionControlDiagnostic(completion.toArray(),CkbAbcdeGroups.D,"completion-only-v1",1,benchmarkGapSha256(ckbAbcdeCompletionOutputSchema()),fixture.options.expectedSamplingCapabilityHash,188416,2,600,fixture.options.expectedRuntimeConfigHash,"GLM-5.2"),"ok")
+        @Expect(ckbCertificationControlSealCliArgs(["cangjie-certification-control-seal","--input","input.json","--output","output.json"])[0],"ok")
+    }
 }
 
 private func ckbR6Hash(value:Rune):String{var out="sha256:";for(_ in 0..64){out+=value.toString()};out}
+
+private class CkbSvcwFixture {public let root:String;public let options:CkbStudentValidationContractWriteOptions;public init(root:String,options:CkbStudentValidationContractWriteOptions){this.root=root;this.options=options}}
+
+private func ckbSvcwCapability(model:String):String {
+    let evidence="{\"schemaVersion\":\"ckb-provider-prompt-capability-v1\",\"modelVersion\":\"${model}\",\"maxContextTokens\":196608,\"reservedOutputTokens\":8192,\"sourceEvidence\":\"受控能力🙂\",\"observedAtUtc\":\"2026-09-16T00:00:00Z\"}"
+    evidence.replace("}",",\"capabilityHash\":\"${benchmarkGapSha256(evidence)}\"}\n")
+}
+
+private func ckbSvcwFixture(suffix:String):CkbSvcwFixture {
+    let root=Path("../target/svcw-${DateTime.now().toUnixTimeStamp().toMilliseconds()}-${suffix}");Directory.create(root,recursive:true)
+    let sampling=root.join("sampling-资料🙂.json");let config=root.join("runtime-资料🙂.conf");let capability=root.join("capability-资料🙂.json");let runtime=root.join("runtime-资料🙂.bin")
+    let samplingText="{\"schemaVersion\":\"ckb-completion-sampling-capability-v1\",\"samplingControl\":\"provider_default_not_client_exposed\"}\n";let configText="service.name=受控运行时🙂\n";let capabilityText=ckbSvcwCapability("GLM-5.2")
+    File.writeTo(sampling,samplingText.toArray());File.writeTo(config,configText.toArray());File.writeTo(capability,capabilityText.toArray());File.writeTo(runtime,"local provider runtime bytes🙂\n".toArray())
+    let options=CkbStudentValidationContractWriteOptions();options.outputRoot=canonicalize(root).join("output-结果🙂").toString();options.provider="glm-http";options.modelVersion="GLM-5.2";options.claudeCodeVersion="2.1.221";options.certificationTransport=CkbAbcdeGroups.D;options.transportRetryBudget=2;options.modelTimeoutSeconds=600;options.effectivePromptByteBudget=188416;options.samplingCapabilityPath=canonicalize(sampling).toString();options.expectedSamplingCapabilityHash=benchmarkGapSha256(samplingText);options.runtimeConfigPath=canonicalize(config).toString();options.expectedRuntimeConfigHash=benchmarkGapSha256(configText);options.providerPromptCapabilityPath=canonicalize(capability).toString();options.expectedProviderPromptCapabilityHash=benchmarkGapSha256(capabilityText);options.providerRuntimeExecutablePath=canonicalize(runtime).toString();options.expectedRuntimeExecutableHash=ckbAbcdeBinaryHash(options.providerRuntimeExecutablePath);options.json=true;options.diagnostic="ok";CkbSvcwFixture(canonicalize(root).toString(),options)
+}
+
+private func ckbSvcwArgs(options:CkbStudentValidationContractWriteOptions):Array<String> {
+    ["cangjie-student-validation-contract-write","--output-root",options.outputRoot,"--provider",options.provider,"--model-version",options.modelVersion,"--claude-code-version",options.claudeCodeVersion,"--certification-transport",options.certificationTransport,"--transport-retry-budget","${options.transportRetryBudget}","--model-timeout-seconds","${options.modelTimeoutSeconds}","--effective-prompt-byte-budget","${options.effectivePromptByteBudget}","--sampling-capability",options.samplingCapabilityPath,"--expected-sampling-capability-hash",options.expectedSamplingCapabilityHash,"--runtime-config",options.runtimeConfigPath,"--expected-runtime-config-hash",options.expectedRuntimeConfigHash,"--provider-prompt-capability",options.providerPromptCapabilityPath,"--expected-provider-prompt-capability-hash",options.expectedProviderPromptCapabilityHash,"--provider-runtime",options.providerRuntimeExecutablePath,"--expected-runtime-executable-hash",options.expectedRuntimeExecutableHash,"--json"]
+}
 
 private class CkbStoreRouteCliResult {
     var exitCode: Int64 = -1
