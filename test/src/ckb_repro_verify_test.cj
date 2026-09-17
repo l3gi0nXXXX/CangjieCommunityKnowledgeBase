@@ -50,6 +50,7 @@ private class P8ReferenceRunInspectorProbe <: CkbP8ReferenceRunInspector {
 
 private class P8RestoreControl <: CkbQdrantSnapshotExecutor {
     public var calls: Int64 = 0
+    public var collectionReads: Int64 = 0
     public var deleteCalls: Int64 = 0
     public var statusCode: Int64 = 200
     public var points: Int64 = ckbReproReleaseRecordCount()
@@ -61,7 +62,13 @@ private class P8RestoreControl <: CkbQdrantSnapshotExecutor {
         if (request.method == "DELETE") {
             this.deleteCalls += 1; out.statusCode = 202; return out
         }
-        if (this.calls == 1) {
+        if (request.path == "/") {
+            out.statusCode = 200
+            out.bodyBytes = "{\"title\":\"qdrant\",\"commit\":\"fixture\",\"version\":\"1.14.2\"}".toArray()
+            return out
+        }
+        this.collectionReads += 1
+        if (this.collectionReads == 1) {
             out.statusCode = if (this.targetExists) { 200 } else { 404 }
             return out
         }
@@ -1265,7 +1272,7 @@ public class CkbReproVerifyTest {
                 .execute(fixture.options)
             @Expect(restored.ok, true)
             @Expect(restored.diagnostic, "ok")
-            @Expect(live.calls, 3)
+            @Expect(live.calls, 4)
             @Expect(live.deleteCalls, 1)
             @Expect(restored.rawRecords, 1)
             @Expect(restored.normalizedRecords, 1)
@@ -1294,7 +1301,7 @@ public class CkbReproVerifyTest {
                 .execute(fixture.options)
             @Expect(unavailable.diagnostic,
                 "qdrant_snapshot_status_read_failed")
-            @Expect(failedStatus.calls, 3)
+            @Expect(failedStatus.calls, 4)
             @Expect(failedStatus.deleteCalls, 1)
             @Expect(exists(Path(fixture.options.runtimeRoot)), false)
 
@@ -1306,7 +1313,7 @@ public class CkbReproVerifyTest {
             let drifted = CkbP8ProductionRestoreOperation(fixture.inputs)
                 .execute(fixture.options)
             @Expect(drifted.diagnostic, "qdrant_restored_status_mismatch")
-            @Expect(driftedStatus.calls, 3)
+            @Expect(driftedStatus.calls, 4)
             @Expect(driftedStatus.deleteCalls, 1)
             @Expect(exists(Path(fixture.options.runtimeRoot)), false)
 
@@ -1381,7 +1388,7 @@ public class CkbReproVerifyTest {
             @Expect(rebuilt.normalizedRecords, 1)
             @Expect(rebuilt.vectorPoints, ckbReproReleaseRecordCount())
             @Expect(pipeline.stages, 8)
-            @Expect(control.calls, 2)
+            @Expect(control.calls, 3)
             let source = String.fromUtf8(File.readFrom(
                 Path("../src/ckb_repro_verify.cj")))
             @Expect(source.contains("snapshot.rawRecords.clear(); " +
