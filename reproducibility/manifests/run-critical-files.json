@@ -1,11 +1,11 @@
 {
   "schemaVersion": "ckb-run-critical-files-v1",
   "files": [
-    {"path":"src/main.cj","status":"present","sha256":"sha256:1ffee8e255e8f5357cf02076c119136d88c48b5a3e3a042dc987eabfdf28e082"},
+    {"path":"src/main.cj","status":"present","sha256":"sha256:91dcddc062ca9b0e8c41a9fde80cf2c6e78e87bb877bbc9ad5691d96010193bd"},
     {"path":"src/cangjie_eval_abcde_runner.cj","status":"present","sha256":"sha256:fb636f531a480545ce3a1de4544bcb819f7c9d031f8b126702dfbdc5558ec1bb"},
     {"path":"src/cangjie_strict_certification.cj","status":"present","sha256":"sha256:4dc016703b9506f7cedb68561128ed01ec77a0cc99180e79218bb96d645ede9c"},
     {"path":"src/cangjie_eval_knowledge_audit.cj","status":"present","sha256":"sha256:de1ed91483fdda2eade6939208098d6e89f28af4d0eac0527812748f3ad20e73"},
-    {"path":"src/cangjie_certification_control_cli.cj","status":"present","sha256":"sha256:db871365e0c1d5388ddc3ab94b36fae65f173fa535d686dcb6339cd8be068e62"},
+    {"path":"src/cangjie_certification_control_cli.cj","status":"present","sha256":"sha256:b005cacced082914de9eb7c0b9b62a4d65ec8f16f5ba774d5777ea9cc1d31fe9"},
     {"path":"src/cangjie_certification_preflight.cj","status":"present","sha256":"sha256:8d894219a14c99b66b5d72c5b264436e1af4ba1bd3d6c903d36a1301f16aeb62"},
     {"path":"src/cangjie_certification_evidence_writer.cj","status":"present","sha256":"sha256:acbcdaebd7be2e0a6463c8a81a987a42d09fcd23c481f875d2094147f72da37a"},
     {"path":"src/cangjie_certification_s4.cj","status":"present","sha256":"sha256:825980f14db5025fb5a8e1547eff4db04b6e72e2de31ec381f804200ca82034d"},
