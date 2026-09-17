@@ -413,6 +413,27 @@ public class CkbReproEnvironmentPlanOptions {
     public init() {}
 }
 
+public class CkbReproEnvironmentTemplateWriteOptions {
+    public var baseTemplatePath: String = ""
+    public var transportRetryBudget: Int64 = -1
+    public var outputPath: String = ""
+    public var json: Bool = false
+    public var diagnostic: String = "not_parsed"
+    public init() {}
+}
+
+public class CkbReproEnvironmentTemplateWriteExecution {
+    public var ok: Bool = false
+    public var exitCode: Int64 = 2
+    public var diagnostic: String = "not_run"
+    public var output: String = ""
+    public var environmentTemplateHash: String = ""
+    public var providerCalls: Int64 = 0
+    public var modelCalls: Int64 = 0
+    public var runnerCalls: Int64 = 0
+    public init() {}
+}
+
 public class CkbReproEnvironmentPlanExecution {
     public var ok: Bool = false
     public var exitCode: Int64 = 2
@@ -449,6 +470,116 @@ public class CkbReproObservedEnvironmentFreezeExecution {
     public var modelCalls: Int64 = 0
     public var runnerCalls: Int64 = 0
     public init() {}
+}
+
+public func parseCkbReproEnvironmentTemplateWriteOptions(args: Array<String>):
+    CkbReproEnvironmentTemplateWriteOptions {
+    let out = CkbReproEnvironmentTemplateWriteOptions()
+    if (args.size == 0 || args[0] != "ckb-repro-environment-template-write") {
+        out.diagnostic = "environment_template_write_command_required"; return out
+    }
+    let seen = HashSet<String>(); var index: Int64 = 1
+    while (index < args.size) {
+        let name = args[index]
+        if (name == "--json") {
+            if (seen.contains(name)) {
+                out.diagnostic = "duplicate_argument:${name}"; return out
+            }
+            seen.add(name); out.json = true; index += 1; continue
+        }
+        if (name != "--base-template" &&
+            name != "--transport-retry-budget" && name != "--output") {
+            out.diagnostic = "unknown_argument:${name}"; return out
+        }
+        if (seen.contains(name)) {
+            out.diagnostic = "duplicate_argument:${name}"; return out
+        }
+        if (index + 1 >= args.size || args[index + 1].startsWith("--")) {
+            out.diagnostic = "missing_argument_value:${name}"; return out
+        }
+        seen.add(name); let value = args[index + 1]
+        if (name == "--base-template") { out.baseTemplatePath = value }
+        else if (name == "--transport-retry-budget") {
+            out.transportRetryBudget = try { Int64.parse(value) }
+                catch (_: Exception) { -1 }
+        } else { out.outputPath = value }
+        index += 2
+    }
+    out.diagnostic = validateCkbReproEnvironmentTemplateWriteOptions(out); out
+}
+
+public func validateCkbReproEnvironmentTemplateWriteOptions(
+    options: CkbReproEnvironmentTemplateWriteOptions): String {
+    if (!p6EnvironmentPlanCanonicalFile(options.baseTemplatePath,
+            128 * 1024)) {
+        return "environment_template_write_base_invalid"
+    }
+    if (options.transportRetryBudget < 0 ||
+        options.transportRetryBudget > 10) {
+        return "environment_template_write_retry_budget_invalid"
+    }
+    if (!p6EnvironmentPlanOutputPathValid(options.outputPath)) {
+        return "environment_template_write_output_invalid"
+    }
+    "ok"
+}
+
+public func runCkbReproEnvironmentTemplateWriteCli(args: Array<String>):
+    CkbReproEnvironmentTemplateWriteExecution {
+    let options = parseCkbReproEnvironmentTemplateWriteOptions(args)
+    if (options.diagnostic != "ok") {
+        return p6EnvironmentTemplateWriteFailure(options.diagnostic,
+            options.json || args.contains("--json"), 2)
+    }
+    let loaded = ckbReproReadSingleFileNoFollow(options.baseTemplatePath,
+        128 * 1024)
+    if (!loaded[0]) {
+        return p6EnvironmentTemplateWriteFailure(
+            "environment_template_write_base_invalid", options.json, 1)
+    }
+    let parsed = parseCkbReproEnvironmentLock(loaded[1])
+    if (!parsed[0].ok || !validateCkbReproEnvironmentLock(parsed[1]).ok ||
+        parsed[1].identityStatus != "planned" ||
+        parsed[1].compositionManifestHash != "" ||
+        parsed[1].attestationAuthorityHash != "" ||
+        renderCkbReproEnvironmentLock(parsed[1]).toArray() != loaded[1]) {
+        return p6EnvironmentTemplateWriteFailure(
+            "environment_template_write_base_invalid", options.json, 1)
+    }
+    let cloned = parseCkbReproEnvironmentLock(
+        renderCkbReproEnvironmentLock(parsed[1]).toArray())
+    if (!cloned[0].ok) {
+        return p6EnvironmentTemplateWriteFailure(
+            "environment_template_write_generation_invalid", options.json, 1)
+    }
+    cloned[1].transportRetryBudget = options.transportRetryBudget
+    let checked = validateCkbReproEnvironmentLock(cloned[1])
+    let canonical = renderCkbReproEnvironmentLock(cloned[1])
+    let readback = parseCkbReproEnvironmentLock(canonical.toArray())
+    if (!checked.ok || cloned[1].identityStatus != "planned" ||
+        cloned[1].compositionManifestHash != "" ||
+        cloned[1].attestationAuthorityHash != "" || !readback[0].ok ||
+        renderCkbReproEnvironmentLock(readback[1]) != canonical) {
+        return p6EnvironmentTemplateWriteFailure(
+            "environment_template_write_generation_invalid", options.json, 1)
+    }
+    let published = p6EnvironmentTemplateWritePublish(options.outputPath,
+        canonical.toArray())
+    if (published != "ok") {
+        return p6EnvironmentTemplateWriteFailure(published, options.json, 1)
+    }
+    let out = CkbReproEnvironmentTemplateWriteExecution()
+    out.ok = true; out.exitCode = 0; out.diagnostic = "ok"
+    out.environmentTemplateHash = ckbReproBundleHash(canonical.toArray())
+    out.output = if (options.json) {
+        "{\"ok\":true,\"diagnostic\":\"ok\"," +
+        "\"environmentTemplateHash\":\"${out.environmentTemplateHash}\"," +
+        "\"providerCalls\":0,\"modelCalls\":0,\"runnerCalls\":0}"
+    } else {
+        "CKB environment template written. hash=${out.environmentTemplateHash} " +
+        "providerCalls=0 modelCalls=0 runnerCalls=0\n"
+    }
+    out
 }
 
 public func parseCkbReproEnvironmentPlanOptions(args: Array<String>):
@@ -894,6 +1025,36 @@ private func p6EnvironmentPlanPublish(path: String,
         }
         "ok"
     } finally { _ = descriptor.cleanup() }
+}
+
+private func p6EnvironmentTemplateWritePublish(path: String,
+    bytes: Array<UInt8>): String {
+    let published = p6EnvironmentPlanPublish(path, bytes)
+    if (published == "ok") { return "ok" }
+    if (published == "environment_plan_output_invalid") {
+        return "environment_template_write_output_invalid"
+    }
+    if (published == "environment_plan_output_conflict") {
+        return "environment_template_write_output_conflict"
+    }
+    if (published == "environment_plan_readback_failed") {
+        return "environment_template_write_readback_failed"
+    }
+    "environment_template_write_publish_failed"
+}
+
+private func p6EnvironmentTemplateWriteFailure(diagnostic: String,
+    json: Bool, exitCode: Int64): CkbReproEnvironmentTemplateWriteExecution {
+    let out = CkbReproEnvironmentTemplateWriteExecution()
+    out.exitCode = exitCode; out.diagnostic = p6CliSafeDiagnostic(diagnostic)
+    out.output = if (json) {
+        "{\"ok\":false,\"diagnostic\":\"${out.diagnostic}\"," +
+        "\"providerCalls\":0,\"modelCalls\":0,\"runnerCalls\":0}"
+    } else {
+        "CKB environment template write failed: ${out.diagnostic}. " +
+        "providerCalls=0 modelCalls=0 runnerCalls=0\n"
+    }
+    out
 }
 
 private func p6EnvironmentPlanFailure(diagnostic: String, json: Bool,

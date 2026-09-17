@@ -78,6 +78,39 @@ private class P6FakeEnvironmentProbe <: CkbReproEnvironmentProbe {
     }
 }
 
+private class P6EnvironmentTemplateWriterFixture {
+    public var root: String = ""
+    public var basePath: String = ""
+    public var outputPath: String = ""
+    public var base: CkbReproEnvironmentLock = CkbReproEnvironmentLock()
+    public init() {}
+}
+
+private func p6EnvironmentTemplateWriterFixture(suffix: String):
+    P6EnvironmentTemplateWriterFixture {
+    let out = P6EnvironmentTemplateWriterFixture()
+    let rootPath = Path("/tmp/ckb-environment-template-${suffix}")
+    if (exists(rootPath)) { remove(rootPath, recursive: true) }
+    Directory.create(rootPath)
+    out.root = canonicalize(rootPath).toString()
+    out.base = p6FrozenEnvironment()
+    out.base.identityStatus = "planned"
+    out.base.compositionManifestHash = ""
+    out.base.attestationAuthorityHash = ""
+    let base = Path(out.root).join("base-template-资料🙂.json")
+    File.writeTo(base, renderCkbReproEnvironmentLock(out.base).toArray())
+    out.basePath = canonicalize(base).toString()
+    out.outputPath = Path(out.root).join("generated-template-环境🙂.json").toString()
+    out
+}
+
+private func p6EnvironmentTemplateWriterArgs(
+    fixture: P6EnvironmentTemplateWriterFixture, retryBudget: Int64): Array<String> {
+    ["ckb-repro-environment-template-write", "--base-template", fixture.basePath,
+        "--transport-retry-budget", "${retryBudget}",
+        "--output", fixture.outputPath, "--json"]
+}
+
 private class P6ObservedEnvironmentWriterFixture {
     public var root: String = ""
     public var repositoryRoot: String = ""
@@ -256,6 +289,217 @@ private class P6FakeSignatureVerifier <:
 
 @Test
 public class CkbReproEnvironmentTest {
+    @TestCase
+    public func etwUt01CliContractRequiresExplicitBoundedOverride(): Unit {
+        let fixture = p6EnvironmentTemplateWriterFixture("ut-01")
+        try {
+            let parsed = parseCkbReproEnvironmentTemplateWriteOptions(
+                p6EnvironmentTemplateWriterArgs(fixture, 2))
+            @Expect(parsed.diagnostic, "ok")
+            @Expect(parsed.transportRetryBudget, Int64(2))
+            @Expect(parsed.json, true)
+            for (value in ["-1", "11", "not-a-number"]) {
+                let args = p6EnvironmentTemplateWriterArgs(fixture, 2)
+                args[4] = value
+                @Expect(parseCkbReproEnvironmentTemplateWriteOptions(args).diagnostic,
+                    "environment_template_write_retry_budget_invalid")
+            }
+            let duplicate = ArrayList<String>()
+            duplicate.add(all: p6EnvironmentTemplateWriterArgs(fixture, 2))
+            duplicate.add("--output"); duplicate.add(fixture.outputPath)
+            @Expect(parseCkbReproEnvironmentTemplateWriteOptions(
+                duplicate.toArray()).diagnostic, "duplicate_argument:--output")
+        } finally { remove(Path(fixture.root), recursive: true) }
+    }
+
+    @TestCase
+    public func etwPos01ClonesCanonicalPlannedTemplateWithOnlyRetryOverride(): Unit {
+        let fixture = p6EnvironmentTemplateWriterFixture("pos-资料🙂")
+        try {
+            let result = runCkbReproEnvironmentTemplateWriteCli(
+                p6EnvironmentTemplateWriterArgs(fixture, 2))
+            @Expect(result.ok, true)
+            @Expect(result.exitCode, Int64(0))
+            @Expect(result.diagnostic, "ok")
+            @Expect(result.providerCalls, Int64(0))
+            @Expect(result.modelCalls, Int64(0))
+            @Expect(result.runnerCalls, Int64(0))
+            let written = parseCkbReproEnvironmentLock(
+                File.readFrom(Path(fixture.outputPath)))
+            @Expect(written[0].ok, true)
+            @Expect(written[1].transportRetryBudget, Int64(2))
+            @Expect(written[1].identityStatus, "planned")
+            @Expect(written[1].compositionManifestHash, "")
+            @Expect(written[1].attestationAuthorityHash, "")
+            let expected = fixture.base
+            expected.transportRetryBudget = 2
+            @Expect(File.readFrom(Path(fixture.outputPath)),
+                renderCkbReproEnvironmentLock(expected).toArray())
+        } finally { remove(Path(fixture.root), recursive: true) }
+    }
+
+    @TestCase
+    public func etwBnd01AcceptsZeroAndTenAndRejectsUnsafeInputs(): Unit {
+        for (budget in [Int64(0), Int64(10)]) {
+            let fixture = p6EnvironmentTemplateWriterFixture("bnd-${budget}")
+            try {
+                @Expect(runCkbReproEnvironmentTemplateWriteCli(
+                    p6EnvironmentTemplateWriterArgs(fixture, budget)).ok, true)
+                @Expect(parseCkbReproEnvironmentLock(File.readFrom(
+                    Path(fixture.outputPath)))[1].transportRetryBudget, budget)
+            } finally { remove(Path(fixture.root), recursive: true) }
+        }
+
+        let unsafeFixture = p6EnvironmentTemplateWriterFixture("bnd-unsafe")
+        try {
+            let linked = Path(unsafeFixture.root).join("base-link.json").toString()
+            @Expect(launch("/bin/ln", ["-s", unsafeFixture.basePath, linked]).wait(), Int64(0))
+            let linkedArgs = p6EnvironmentTemplateWriterArgs(unsafeFixture, 2)
+            linkedArgs[2] = linked
+            @Expect(runCkbReproEnvironmentTemplateWriteCli(linkedArgs).diagnostic,
+                "environment_template_write_base_invalid")
+            File.writeTo(Path(unsafeFixture.basePath), [UInt8(0xff), UInt8(0xfe)])
+            @Expect(runCkbReproEnvironmentTemplateWriteCli(
+                p6EnvironmentTemplateWriterArgs(unsafeFixture, 2)).diagnostic,
+                "environment_template_write_base_invalid")
+            @Expect(exists(Path(unsafeFixture.outputPath)), false)
+        } finally { remove(Path(unsafeFixture.root), recursive: true) }
+    }
+
+    @TestCase
+    public func etwNeg01RequiresUnattestedCanonicalPlannedBase(): Unit {
+        for (mode in ["frozen", "composition", "authority"]) {
+            let fixture = p6EnvironmentTemplateWriterFixture("neg-${mode}")
+            try {
+                if (mode == "frozen") { fixture.base.identityStatus = "frozen" }
+                else if (mode == "composition") {
+                    fixture.base.compositionManifestHash = p6Hash("composition")
+                } else { fixture.base.attestationAuthorityHash = p6Hash("authority") }
+                File.writeTo(Path(fixture.basePath),
+                    renderCkbReproEnvironmentLock(fixture.base).toArray())
+                let result = runCkbReproEnvironmentTemplateWriteCli(
+                    p6EnvironmentTemplateWriterArgs(fixture, 2))
+                @Expect(result.diagnostic, "environment_template_write_base_invalid")
+                @Expect(result.providerCalls, Int64(0))
+                @Expect(result.modelCalls, Int64(0))
+                @Expect(result.runnerCalls, Int64(0))
+                @Expect(exists(Path(fixture.outputPath)), false)
+            } finally { remove(Path(fixture.root), recursive: true) }
+        }
+    }
+
+    @TestCase
+    public func etwNeg02RejectsNoncanonicalSecretPathAndOutputConflict(): Unit {
+        let noncanonical = p6EnvironmentTemplateWriterFixture("neg-noncanonical")
+        try {
+            File.writeTo(Path(noncanonical.basePath),
+                (renderCkbReproEnvironmentLock(noncanonical.base) + "\n").toArray())
+            @Expect(runCkbReproEnvironmentTemplateWriteCli(
+                p6EnvironmentTemplateWriterArgs(noncanonical, 2)).diagnostic,
+                "environment_template_write_base_invalid")
+        } finally { remove(Path(noncanonical.root), recursive: true) }
+
+        let localPath = p6EnvironmentTemplateWriterFixture("neg-local-path")
+        try {
+            localPath.base.mcpCommand = "/Users/private/token"
+            File.writeTo(Path(localPath.basePath),
+                renderCkbReproEnvironmentLock(localPath.base).toArray())
+            @Expect(runCkbReproEnvironmentTemplateWriteCli(
+                p6EnvironmentTemplateWriterArgs(localPath, 2)).diagnostic,
+                "environment_template_write_base_invalid")
+        } finally { remove(Path(localPath.root), recursive: true) }
+
+        let conflict = p6EnvironmentTemplateWriterFixture("neg-conflict")
+        try {
+            let original = "immutable-existing-资料🙂".toArray()
+            File.writeTo(Path(conflict.outputPath), original)
+            @Expect(runCkbReproEnvironmentTemplateWriteCli(
+                p6EnvironmentTemplateWriterArgs(conflict, 2)).diagnostic,
+                "environment_template_write_output_conflict")
+            @Expect(File.readFrom(Path(conflict.outputPath)), original)
+        } finally { remove(Path(conflict.root), recursive: true) }
+    }
+
+    @TestCase
+    public func etwHist01BaseAndIdempotentPublishedBytesRemainImmutable(): Unit {
+        let fixture = p6EnvironmentTemplateWriterFixture("hist-01")
+        try {
+            let original = File.readFrom(Path(fixture.basePath))
+            let args = p6EnvironmentTemplateWriterArgs(fixture, 2)
+            @Expect(runCkbReproEnvironmentTemplateWriteCli(args).ok, true)
+            let first = File.readFrom(Path(fixture.outputPath))
+            @Expect(runCkbReproEnvironmentTemplateWriteCli(args).ok, true)
+            @Expect(File.readFrom(Path(fixture.basePath)), original)
+            @Expect(File.readFrom(Path(fixture.outputPath)), first)
+        } finally { remove(Path(fixture.root), recursive: true) }
+    }
+
+    @TestCase
+    public func etwE2e01RetryTwoFlowsToCompositionAndRunCertifyWithoutCalls(): Unit {
+        let fixture = p6EnvironmentTemplateWriterFixture("e2e-资料🙂")
+        let planFixture = p6ObservedEnvironmentWriterFixture("etw-e2e-plan")
+        try {
+            let execution = runCkbReproEnvironmentTemplateWriteCli(
+                p6EnvironmentTemplateWriterArgs(fixture, 2))
+            @Expect(execution.ok, true)
+            @Expect(execution.providerCalls, Int64(0))
+            @Expect(execution.modelCalls, Int64(0))
+            @Expect(execution.runnerCalls, Int64(0))
+            let template = parseCkbReproEnvironmentLock(
+                File.readFrom(Path(fixture.outputPath)))[1]
+            @Expect(template.transportRetryBudget, Int64(2))
+
+            let composition = parseCkbReproCliCompositionManifest(
+                File.readFrom(Path(planFixture.compositionPath)))
+            @Expect(composition[0].ok, true)
+            let observedLock = parseCkbReproEnvironmentLock(
+                renderCkbReproEnvironmentLock(template).toArray())[1]
+            let candidateCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            observedLock.identityStatus = "frozen"
+            observedLock.runCandidateCommit = candidateCommit
+            observedLock.compositionManifestHash = p6Hash(
+                renderCkbReproCliCompositionManifest(composition[1]))
+            let attested = ckbReproObservedEnvironmentProjectionHash(observedLock)
+            let observed = CkbReproEnvironmentProbeResult()
+            observed.ok = true; observed.diagnostic = "ok"
+            observed.observed = observedLock
+            observed.attestedInputHash = attested
+            observed.attestationEvidenceCommit = candidateCommit
+            let planOutput = Path(fixture.root).join("environment-plan.json").toString()
+            let planExecution = runCkbReproEnvironmentPlanCliWithProbe([
+                "ckb-repro-environment-plan", "--environment-template", fixture.outputPath,
+                "--composition-manifest", planFixture.compositionPath,
+                "--run-candidate-commit", candidateCommit,
+                "--repository-root", planFixture.repositoryRoot,
+                "--output", planOutput, "--json"], P6FakeEnvironmentProbe(observed))
+            @Expect(planExecution.ok, true)
+            @Expect(planExecution.providerCalls, Int64(0))
+            @Expect(planExecution.modelCalls, Int64(0))
+            @Expect(planExecution.runnerCalls, Int64(0))
+            let planned = parseCkbReproEnvironmentLock(
+                File.readFrom(Path(planOutput)))[1]
+            @Expect(planned.transportRetryBudget, Int64(2))
+
+            let reference = parseCkbReproReferenceManifest(
+                p6Read("../reproducibility/manifests/reference-run.json"))[1]
+            reference.transportRetryBudget = planned.transportRetryBudget
+            let composed = parseCkbReproReferenceManifest(
+                renderCkbReproReferenceManifest(reference).toArray())
+            @Expect(composed[0].ok, true)
+            @Expect(composed[1].transportRetryBudget, Int64(2))
+
+            let runnerArgs = buildCkbReproRunnerArgs(reference, planned,
+                p6RunnerInputs())
+            @Expect(runnerArgs[0].ok, true)
+            let runCertify = parseCkbAbcdeRunnerOptions(runnerArgs[1])
+            @Expect(runCertify.runMode, "certification")
+            @Expect(runCertify.transportRetries, Int64(2))
+        } finally {
+            remove(Path(fixture.root), recursive: true)
+            remove(Path(planFixture.root), recursive: true)
+        }
+    }
+
     @TestCase
     public func oewUt01CliContractRequiresCanonicalPreparedInputs(): Unit {
         let fixture = p6ObservedEnvironmentWriterFixture("ut-01")

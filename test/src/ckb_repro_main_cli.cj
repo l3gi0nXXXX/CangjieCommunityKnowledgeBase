@@ -23,6 +23,7 @@ public interface CkbReproMainCliAdapter {
     func runBundle(args: Array<String>): CkbReproMainCliResult
     func runPublishGate(args: Array<String>): CkbReproMainCliResult
     func runP8(args: Array<String>): CkbReproMainCliResult
+    func runEnvironmentTemplateWrite(args: Array<String>): CkbReproMainCliResult
     func runEnvironmentPlan(args: Array<String>): CkbReproMainCliResult
     func runObservedEnvironmentFreeze(args: Array<String>): CkbReproMainCliResult
     func runAttestationAuthorityFreeze(args: Array<String>): CkbReproMainCliResult
@@ -137,6 +138,11 @@ private class CkbReproProductionMainCliAdapter <: CkbReproMainCliAdapter {
     public func runP8(args: Array<String>): CkbReproMainCliResult {
         runCkbP8ProductionMainCli(args)
     }
+    public func runEnvironmentTemplateWrite(args: Array<String>):
+        CkbReproMainCliResult {
+        let execution = runCkbReproEnvironmentTemplateWriteCli(args)
+        CkbReproMainCliResult(true, execution.exitCode, execution.output)
+    }
     public func runEnvironmentPlan(args: Array<String>): CkbReproMainCliResult {
         let execution = runCkbReproEnvironmentPlanCli(args)
         CkbReproMainCliResult(true, execution.exitCode, execution.output)
@@ -192,6 +198,9 @@ public func executeCkbReproMainCli(command: String, args: Array<String>,
     }
     if (command == "ckb-repro-verify") {
         return adapter.runP8(args)
+    }
+    if (command == "ckb-repro-environment-template-write") {
+        return adapter.runEnvironmentTemplateWrite(args)
     }
     if (command == "ckb-repro-environment-plan") {
         return adapter.runEnvironmentPlan(args)

@@ -44,6 +44,11 @@ private class P0MainCliAdapter <: CkbReproMainCliAdapter {
         this.calls.add("p8:${args[0]}")
         CkbReproMainCliResult(true, 0, "p8 human\n")
     }
+    public func runEnvironmentTemplateWrite(args: Array<String>):
+        CkbReproMainCliResult {
+        this.calls.add("environment-template:${args[0]}")
+        CkbReproMainCliResult(true, 0, "environment template human\n")
+    }
     public func runEnvironmentPlan(args: Array<String>): CkbReproMainCliResult {
         this.calls.add("environment-plan:${args[0]}")
         CkbReproMainCliResult(true, 0, "environment plan human\n")
@@ -230,7 +235,8 @@ public class CkbReproMainCliTest {
         let adapter = P0MainCliAdapter()
         for (command in ["ckb-portable-vector-build", "ckb-qdrant-snapshot",
             "ckb-retrieval-parity", "ckb-repro-build", "ckb-repro-promote",
-            "ckb-repro-verify", "ckb-repro-environment-plan",
+            "ckb-repro-verify", "ckb-repro-environment-template-write",
+            "ckb-repro-environment-plan",
             "ckb-repro-observed-environment-freeze",
             "ckb-repro-composition-stage",
             "ckb-repro-attestation-authority-freeze",
@@ -242,6 +248,7 @@ public class CkbReproMainCliTest {
             "p3:ckb-portable-vector-build", "p3:ckb-qdrant-snapshot",
             "p3:ckb-retrieval-parity", "p4:ckb-repro-build",
             "p4:ckb-repro-promote", "p8:ckb-repro-verify",
+            "environment-template:ckb-repro-environment-template-write",
             "environment-plan:ckb-repro-environment-plan",
             "observed-environment:ckb-repro-observed-environment-freeze",
             "stage:ckb-repro-composition-stage",
@@ -300,7 +307,7 @@ public class CkbReproMainCliTest {
             "ckb-repro-publish-gate", "ckb-portable-vector-build",
             "ckb-qdrant-snapshot", "ckb-retrieval-parity",
             "ckb-repro-build", "ckb-repro-promote", "ckb-repro-verify",
-            "ckb-repro-environment-plan",
+            "ckb-repro-environment-template-write", "ckb-repro-environment-plan",
             "ckb-repro-observed-environment-freeze",
             "ckb-repro-attestation-authority-freeze",
             "ckb-repro-composition-seal"]) {
