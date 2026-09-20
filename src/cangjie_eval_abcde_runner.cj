@@ -957,6 +957,9 @@ public class CkbAbcdeSampleAssessment {
     public var identityMatched: Bool = false
     public var sampleAttempt: Int64 = 0
     public var transcriptDiagnostic: String = "ok"
+    // A provider timeout may arrive as a JSON result while Claude exits 1.
+    // Keep this transport signal separate from transcript parse status.
+    public var providerTimeoutObserved: Bool = false
     public var toolEventCount: Int64 = 0
     public var toolFailureCount: Int64 = 0
     public var terminalResultCount: Int64 = 0
@@ -2477,6 +2480,9 @@ public func ckbAbcdeDevelopmentTransportAttemptLimitForTest(transportRetries: In
 public func ckbAbcdeAssessSample(transcript: String, expectedModel: String): CkbAbcdeSampleAssessment {
     let result = CkbAbcdeSampleAssessment()
     if(transcript==""){result.transcriptDiagnostic="empty_transcript";return result}
+    let loweredTranscript = transcript.toAsciiLower()
+    result.providerTimeoutObserved = loweredTranscript.contains("api error: the operation timed out") ||
+        loweredTranscript.contains("operation timed out")
     if(transcript.contains("structured_output")||transcript.contains("StructuredOutput")){
         let completion=ckbAbcdeExtractSingleCompletion(transcript.toArray())
         if(completion.ok){result.completeResult=true;result.identityMatched=expectedModel=="GLM-5.2";result.sampleAttempt=if(result.identityMatched){1}else{0};result.terminalResultCount=1;result.transcriptDiagnostic="ok";return result}
@@ -2561,6 +2567,7 @@ public func ckbAbcdeTransportClassification(exitCode:Int64,assessment:CkbAbcdeSa
     for(blocked in ["mcp_error","tool_result_failed","knowledge_transport_failure","ckb_transport_error"]){if(value.contains(blocked)){return "knowledge_transport_failure"}}
     for(blocked in ["invalid_response_encoding","transcript_too_large","diagnostic_too_large","malformed_json","protocol violation","protocol_violation","sandbox","identity mismatch"]){if(value.contains(blocked)){return "non_retryable_transport_error"}}
     if(assessment.toolFailureCount>0){return "knowledge_transport_failure"}
+    if(assessment.providerTimeoutObserved){return "timeout"}
     if(exitCode==124){return "timeout"}
     if(exitCode!=0){for(marker in ["connection reset","connection aborted","connection refused","broken pipe","network connection lost","connection closed"]){if(value.contains(marker)){return "connection_interrupted"}};for(marker in ["service unavailable","temporarily unavailable","server unavailable","http 502","http 503","http 504","overloaded_error"]){if(value.contains(marker)){return "service_unavailable"}};return "terminal_failure"}
     if(assessment.completeResult){return if(assessment.identityMatched){"business_sample"}else{"model_identity_mismatch"}}

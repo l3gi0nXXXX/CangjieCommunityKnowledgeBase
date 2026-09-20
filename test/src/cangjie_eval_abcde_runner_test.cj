@@ -107,6 +107,10 @@ public class CangjieEvalAbcdeRunnerTest {
         @Expect(ckbAbcdeShouldRetryTransport(1, incomplete, diagnostic: "connection reset by peer"), true)
         @Expect(ckbAbcdeShouldRetryTransport(1, incomplete, diagnostic: "HTTP 503 service unavailable"), true)
         @Expect(ckbAbcdeShouldRetryTransport(1, incomplete, diagnostic: "unknown process failure"), false)
+        let providerTimeout = ckbAbcdeAssessSample("{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"GLM-5.2\"}\n{\"type\":\"result\",\"subtype\":\"stop_sequence\",\"is_error\":true,\"content\":[{\"type\":\"text\",\"text\":\"API Error: The operation timed out.\"}]}\n", "GLM-5.2")
+        @Expect(providerTimeout.providerTimeoutObserved, true)
+        @Expect(ckbAbcdeTransportClassification(1, providerTimeout, ""), "timeout")
+        @Expect(ckbAbcdeShouldRetryTransport(1, providerTimeout), true)
         @Expect(ckbAbcdeShouldRetryTransport(1, incomplete, diagnostic: "invalid_response_encoding"), false)
         @Expect(ckbAbcdeShouldRetryTransport(1, incomplete, diagnostic: "protocol violation: malformed JSON"), false)
         let identityDrift = CkbAbcdeSampleAssessment(); identityDrift.completeResult = true; identityDrift.identityMatched = false
