@@ -3,7 +3,7 @@ public package cangjie_community_knowledge_base_test
 import std.collection.{ArrayList, HashSet}
 import std.convert.Parsable
 import std.env.getVariable
-import std.fs.{Directory, File, FileInfo, Path, exists, canonicalize, rename, remove}
+import std.fs.{Directory, File, FileInfo, OpenMode, Path, exists, canonicalize, rename, remove}
 import std.io.*
 import std.process.*
 import std.sort.*
@@ -960,6 +960,7 @@ public class CkbAbcdeSampleAssessment {
     // A provider timeout may arrive as a JSON result while Claude exits 1.
     // Keep this transport signal separate from transcript parse status.
     public var providerTimeoutObserved: Bool = false
+    public var providerServiceUnavailableObserved: Bool = false
     public var toolEventCount: Int64 = 0
     public var toolFailureCount: Int64 = 0
     public var terminalResultCount: Int64 = 0
@@ -2477,6 +2478,19 @@ public func ckbAbcdeDevelopmentTransportAttemptLimitForTest(transportRetries: In
     ckbAbcdeDevelopmentTransportAttemptLimit(transportRetries)
 }
 
+// Read only a terminal provider error, never status-like text in a successful answer.
+private func ckbAbcdeProviderServiceUnavailable(event: JsonObject): Bool {
+    if (ckbAbcdeStrictJsonString(event, "type") != "result" ||
+        !ckbAbcdeStrictJsonBool(event, "is_error")) { return false }
+    let message = ckbAbcdeStrictJsonString(event, "result").trimAscii().toAsciiLower()
+    for (code in ["502", "503", "504"]) {
+        if (message.startsWith("api error: ${code} ") || message == "api error: ${code}") {
+            return true
+        }
+    }
+    false
+}
+
 public func ckbAbcdeAssessSample(transcript: String, expectedModel: String): CkbAbcdeSampleAssessment {
     let result = CkbAbcdeSampleAssessment()
     if(transcript==""){result.transcriptDiagnostic="empty_transcript";return result}
@@ -2498,7 +2512,7 @@ public func ckbAbcdeAssessSample(transcript: String, expectedModel: String): Ckb
                 assessment.completeResult=false;assessment.identityMatched=false;assessment.sampleAttempt=0
             } else if(assessment.terminalResultCount==1){
                 let completion=ckbAbcdeExtractSingleCompletion(transcript.toArray())
-                if(!completion.ok){assessment.completeResult=false;assessment.identityMatched=false;assessment.sampleAttempt=0;assessment.transcriptDiagnostic=completion.diagnostic}
+                if(!completion.ok){assessment.completeResult=false;assessment.identityMatched=false;assessment.sampleAttempt=0;assessment.transcriptDiagnostic=if(assessment.providerServiceUnavailableObserved&&completion.diagnostic=="completion_unsuccessful_result"){"ok"}else{completion.diagnostic}}
             }
             return assessment
         } catch (_:Exception) {}
@@ -2507,6 +2521,8 @@ public func ckbAbcdeAssessSample(transcript: String, expectedModel: String): Ckb
             let completion=ckbAbcdeExtractSingleCompletion(transcript.toArray());result.terminalResultCount=1
             result.completeResult=completion.ok;result.identityMatched=completion.ok&&expectedModel=="GLM-5.2"
             result.sampleAttempt=if(result.identityMatched){1}else{0};result.transcriptDiagnostic=completion.diagnostic
+            result.providerServiceUnavailableObserved = ckbAbcdeProviderServiceUnavailable(terminal)
+            if(result.providerServiceUnavailableObserved&&completion.diagnostic=="completion_unsuccessful_result"){result.transcriptDiagnostic="ok"}
             return result
         }
     } catch (_:Exception) {}
@@ -2543,7 +2559,7 @@ public func ckbAbcdeAssessSample(transcript: String, expectedModel: String): Ckb
                     if (lower.contains("\"is_error\":true") || lower.contains("mcp_error") || lower.contains("tool_result_failed") || lower.contains("knowledge_transport_failure")) { result.toolFailureCount += 1 }
                 }
             }
-            if (ckbAbcdeStrictJsonString(object, "type") == "result") { terminalCount+=1;result.terminalResultCount+=1;if(ckbAbcdeStrictJsonString(object, "subtype") == "success" && !ckbAbcdeStrictJsonBool(object, "is_error")){result.completeResult = true} }
+            if (ckbAbcdeStrictJsonString(object, "type") == "result") { result.providerServiceUnavailableObserved = ckbAbcdeProviderServiceUnavailable(object);terminalCount+=1;result.terminalResultCount+=1;if(ckbAbcdeStrictJsonString(object, "subtype") == "success" && !ckbAbcdeStrictJsonBool(object, "is_error")){result.completeResult = true} }
         } catch (_: Exception) {result.transcriptDiagnostic="malformed_json"}
     }
     if(result.transcriptDiagnostic=="ok"&&(initCount!=1||terminalCount>1)){result.transcriptDiagnostic="protocol_violation"}
@@ -2556,7 +2572,7 @@ public func ckbAbcdeRenderModelTransportDiagnostic(transcript: String, exitCode:
     let toolUses = ckbAbcdeCountOccurrences(transcript, "\"type\":\"tool_use\"")
     let toolResults = ckbAbcdeCountOccurrences(transcript, "\"type\":\"tool_result\"")
     let thinkingEvents = ckbAbcdeCountOccurrences(transcript, "\"subtype\":\"thinking_tokens\"")
-    let reason = if (exitCode == 124 && assessment.terminalResultCount == 0) { "provider_no_terminal_result_timeout" } else if (exitCode == 124) { "provider_timeout" } else if (exitCode != 0) { "process_exit_failure" } else if (!assessment.completeResult) { "missing_terminal_result" } else if (!assessment.identityMatched) { "model_identity_mismatch" } else { "ok" }
+    let reason = if (exitCode == 124 && assessment.terminalResultCount == 0) { "provider_no_terminal_result_timeout" } else if (exitCode == 124) { "provider_timeout" } else if (exitCode != 0 && ckbAbcdeTransportClassification(exitCode, assessment, "") == "service_unavailable") { "provider_service_unavailable" } else if (exitCode != 0) { "process_exit_failure" } else if (!assessment.completeResult) { "missing_terminal_result" } else if (!assessment.identityMatched) { "model_identity_mismatch" } else { "ok" }
     "{\"exitCode\":${exitCode},\"timeoutSeconds\":${timeoutSeconds},\"effort\":\"${ckbAbcdeJsonEscape(effort)}\",\"maxBudgetUsd\":\"${ckbAbcdeJsonEscape(maxBudgetUsd)}\",\"completeResult\":${assessment.completeResult},\"identityMatched\":${assessment.identityMatched},\"sampleEligible\":${exitCode == 0 && assessment.sampleAttempt == 1},\"toolUseCount\":${toolUses},\"toolResultCount\":${toolResults},\"thinkingEventCount\":${thinkingEvents},\"terminalDiagnostic\":\"${reason}\"}"
 }
 
@@ -2569,6 +2585,7 @@ public func ckbAbcdeTransportClassification(exitCode:Int64,assessment:CkbAbcdeSa
     if(assessment.toolFailureCount>0){return "knowledge_transport_failure"}
     if(assessment.providerTimeoutObserved){return "timeout"}
     if(exitCode==124){return "timeout"}
+    if(exitCode!=0&&assessment.providerServiceUnavailableObserved){return "service_unavailable"}
     if(exitCode!=0){for(marker in ["connection reset","connection aborted","connection refused","broken pipe","network connection lost","connection closed"]){if(value.contains(marker)){return "connection_interrupted"}};for(marker in ["service unavailable","temporarily unavailable","server unavailable","http 502","http 503","http 504","overloaded_error"]){if(value.contains(marker)){return "service_unavailable"}};return "terminal_failure"}
     if(assessment.completeResult){return if(assessment.identityMatched){"business_sample"}else{"model_identity_mismatch"}}
     if(assessment.terminalResultCount>0){return "terminal_failure"}
@@ -4690,7 +4707,45 @@ private func ckbAbcdeReadTransportDiagnostic(path:String):String{
 }
 
 public func ckbAbcdeReadBoundedText(path:String,maxBytes:Int64,oversizeDiagnostic:String):CkbAbcdeBoundedTextRead{
-    let result=CkbAbcdeBoundedTextRead();try{let bytes=File.readFrom(Path(path));if(bytes.size>maxBytes){result.diagnostic=oversizeDiagnostic;return result};try{result.text=String.fromUtf8(bytes);result.contentHash=benchmarkGapSha256(result.text);result.ok=true;result.diagnostic="ok"}catch(_:Exception){result.diagnostic="invalid_response_encoding"}}catch(_:Exception){result.diagnostic="artifact_read_failed"};result
+    let result = CkbAbcdeBoundedTextRead()
+    try (file = File(Path(path), OpenMode.Read)) {
+        let length = file.length
+        if (length > maxBytes) { result.diagnostic = oversizeDiagnostic; return result }
+        let text = StringBuilder()
+        text.reserve(length)
+        let digest = SHA256()
+        let buffer = Array<UInt8>(65540, repeat: 0)
+        var pending: Int64 = 0
+        var total: Int64 = 0
+        while (true) {
+            let count = file.read(buffer[pending..(pending + 65536)])
+            if (count < 0 || count > 65536) { return result }
+            if (count == 0) { break }
+            if (count > maxBytes - total) { result.diagnostic = oversizeDiagnostic; return result }
+            digest.write(buffer[pending..(pending + count)])
+            total += count
+            let end = pending + count
+            // Keep an incomplete final code point for the next chunk. All other
+            // invalid sequences are rejected by the standard UTF-8 decoder.
+            var start = end - 1
+            while (start > 0 && buffer[start] >= 0x80 && buffer[start] < 0xc0 && end - start < 4) { start-- }
+            let lead = buffer[start]
+            let width: Int64 = if (lead >= 0xc2 && lead <= 0xdf) { 2 }
+                else if (lead >= 0xe0 && lead <= 0xef) { 3 }
+                else if (lead >= 0xf0 && lead <= 0xf4) { 4 } else { 1 }
+            let boundary = if (end - start < width) { start } else { end }
+            try { text.append(String.fromUtf8(buffer[0..boundary])) }
+            catch (_: Exception) { result.diagnostic = "invalid_response_encoding"; return result }
+            pending = end - boundary
+            for (i in 0..pending) { buffer[i] = buffer[boundary + i] }
+        }
+        if (pending != 0) { result.diagnostic = "invalid_response_encoding"; return result }
+        result.text = text.toString()
+        result.contentHash = ckbAbcdeGenerationDigest(digest.finish())
+        result.ok = true
+        result.diagnostic = "ok"
+    } catch (_: Exception) { result.diagnostic = "artifact_read_failed" }
+    result
 }
 
 private func ckbAbcdeReadBoundedTestOutput(path:String,maxBytes:Int64):CkbAbcdeBoundedTextRead{
