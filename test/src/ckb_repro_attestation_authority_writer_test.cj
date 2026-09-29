@@ -54,7 +54,7 @@ private func r6AttestationSandbox(): String {
         stdOut: ProcessRedirect.Pipe, stdErr: ProcessRedirect.Pipe)
     let output = spawn { => r6AttestationReadPipe(process.stdOutPipe) }
     let error = spawn { => r6AttestationReadPipe(process.stdErrPipe) }
-    let code = process.wait(); let path = output.get(); _ = error.get()
+    let path = output.get(); _ = error.get(); let code = process.wait()
     if (code != 0 || path == "") { throw Exception("mktemp failed") }
     canonicalize(Path(path)).toString()
 }

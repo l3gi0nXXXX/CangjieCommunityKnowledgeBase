@@ -2180,9 +2180,10 @@ public func ckbReproBoundedProbeCommand(command: String, args: Array<String>,
             process.stdOutPipe, maxBytes) }
         let stderrFuture = spawn { => p6ProbeReadPipeBounded(
             process.stdErrPipe, maxBytes) }
-        let code = process.wait()
+        // wait() closes pipes; finish both concurrent readers before reaping.
         let stdout = stdoutFuture.get()
         let stderr = stderrFuture.get()
+        let code = process.wait()
         if (stdout[0] != "ok") { return (code, stdout[0], "") }
         if (stderr[0] != "ok") { return (code, stderr[0], "") }
         let selected = if (stdout[1] == "") { stderr[1] } else { stdout[1] }

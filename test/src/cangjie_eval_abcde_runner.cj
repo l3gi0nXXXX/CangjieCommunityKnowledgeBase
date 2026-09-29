@@ -718,7 +718,7 @@ private func ckbAbcdeSingleSolutionField(raw:String):Bool{
 }
 
 private func ckbAbcdeGlm52AssistantModel(model:String):Bool{
-    model=="glm-5.2"||model=="openai/glm-5.2"
+    model=="GLM-5.2"||model=="glm-5.2"||model=="openai/glm-5.2"
 }
 
 public func ckbAbcdeExtractSingleCompletion(bytes: Array<UInt8>): CkbAbcdeSingleCompletion {

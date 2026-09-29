@@ -506,6 +506,41 @@ public class CangjieEvalAbcdeRunnerCompletionTest {
         @Expect(ckbAbcdeExtractSingleCompletion(transcript.replace("\\\"solution_cj\\\":\\\"", "\\\"solution_cj\\\": \\\"").toArray()).ok,true)
     }
 
+    // R13-ID-01 through R13-ID-04: canonical spelling must not weaken identity gates.
+    @TestCase
+    public func canonicalAssistantModelPreservesCompletionIdentityBoundaries(): Unit {
+        let solution="public func answer(): String { \"中文😀\" }"
+        for (model in ["GLM-5.2", "glm-5.2", "openai/glm-5.2"]) {
+            let completion=ckbAbcdeExtractSingleCompletion(
+                glm52TextTerminalWithModel(solution,model).toArray())
+            @Expect(completion.ok,true)
+            @Expect(completion.solutionCj,solution)
+            @Expect(completion.answerHash,benchmarkGapSha256(solution))
+            @Expect(completion.completionCount,1)
+            @Expect(completion.toolCallCount,0)
+        }
+        for (model in ["", "Glm-5.2", "GLM-5.2 ", " GLM-5.2",
+            "GLM-5.2-preview", "anthropic/GLM-5.2", "OpenAI/GLM-5.2", "other-model"]) {
+            @Expect(ckbAbcdeExtractSingleCompletion(
+                glm52TextTerminalWithModel(solution,model).toArray()).diagnostic,
+                "completion_observed_model_mismatch")
+        }
+        let canonical=glm52TextTerminalWithModel(solution,"GLM-5.2")
+        let thinking="{\"type\":\"assistant\",\"message\":{\"model\":\"GLM-5.2\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"检查😀\"}]}}\n"
+        @Expect(ckbAbcdeExtractSingleCompletion((thinking+canonical).toArray()).ok,true)
+        let duplicate=canonical.split("\n")[1]+"\n"+canonical
+        @Expect(ckbAbcdeExtractSingleCompletion(duplicate.toArray()).ok,false)
+        @Expect(ckbAbcdeExtractSingleCompletion(canonical.replace(
+            "\"subtype\":\"init\",\"model\":\"GLM-5.2\"",
+            "\"subtype\":\"init\",\"model\":\"other-model\"").toArray()).ok,false)
+        @Expect(ckbAbcdeExtractSingleCompletion(canonical.replace(
+            "\"modelUsage\":{\"GLM-5.2\":{}", "\"modelUsage\":{\"other-model\":{}").toArray()).ok,false)
+        @Expect(ckbAbcdeExtractSingleCompletion(glm52TextTerminalPairWithModel(
+            solution,solution+" // changed","GLM-5.2").toArray()).diagnostic,"completion_schema_invalid")
+        @Expect(ckbAbcdeExtractSingleCompletion((canonical+"\n{broken").toArray()).ok,false)
+        @Expect(ckbAbcdeExtractSingleCompletion([UInt8(0xff)]).diagnostic,"invalid_response_encoding")
+    }
+
     // TC-TEXT-NEG-01 / TC-TEXT-HIST-01
     @TestCase
     public func terminalTextCompletionRejectsSchemaDriftToolsModelsAndR41Failure(): Unit {

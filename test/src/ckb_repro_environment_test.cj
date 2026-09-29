@@ -1829,6 +1829,19 @@ public class CkbReproEnvironmentTest {
         @Expect(ckbReproNormalizeProbeOutput(long.toArray(), 256)[0],
             "environment_probe_output_too_large")
 
+        // R13-PIPE-01: short-lived children must not lose output during wait().
+        for (_ in 0..32) {
+            let short = ckbReproBoundedProbeCommand("/bin/sh", ["-c",
+                "printf '仓颉😀'; printf 'diagnostic' >&2; exit 7"], 128)
+            @Expect(short[0], Int64(7))
+            @Expect(short[1], "ok")
+            @Expect(short[2], "仓颉😀")
+        }
+        let stderrOnly = ckbReproBoundedProbeCommand("/bin/sh", ["-c",
+            "printf '诊断😀' >&2"], 128)
+        @Expect(stderrOnly[0], Int64(0))
+        @Expect(stderrOnly[1], "ok")
+        @Expect(stderrOnly[2], "诊断😀")
         let concurrent = ckbReproBoundedProbeCommand("/bin/sh", ["-c",
             "i=0; while [ $i -lt 12000 ]; do printf x; printf y >&2; i=$((i+1)); done"],
             8192)

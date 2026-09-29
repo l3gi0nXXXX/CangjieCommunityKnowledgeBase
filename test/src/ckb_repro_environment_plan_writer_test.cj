@@ -74,7 +74,7 @@ private func r6EnvironmentPlanSandbox(): String {
         stdOut: ProcessRedirect.Pipe, stdErr: ProcessRedirect.Pipe)
     let output = spawn { => r6EnvironmentPlanReadPipe(process.stdOutPipe) }
     let error = spawn { => r6EnvironmentPlanReadPipe(process.stdErrPipe) }
-    let code = process.wait(); let path = output.get(); _ = error.get()
+    let path = output.get(); _ = error.get(); let code = process.wait()
     if (code != 0 || path == "") { throw Exception("mktemp failed") }
     canonicalize(Path(path)).toString()
 }
