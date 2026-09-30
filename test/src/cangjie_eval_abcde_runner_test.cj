@@ -3,7 +3,7 @@ package cangjie_community_knowledge_base_test
 import std.unittest.*
 import std.unittest.testmacro.*
 import std.collection.*
-import std.env.getVariable
+import std.env.{getVariable, getVariables}
 import std.fs.{Directory, File, OpenMode, Path, exists, canonicalize}
 import std.process.*
 
@@ -157,6 +157,26 @@ public class CangjieEvalAbcdeRunnerTest {
     }
     @TestCase
     public func r7Neg04UnsafeTranscriptDestroysEvidenceAndRuntimeOriginals():Unit{
+        // Keep the large allocation independent of previous cases in the shared
+        // test heap. The child inherits the same heap limit and all assertions.
+        if (getVariable("CKB_R13_TRANSCRIPT_BOUNDARY_CHILD") != Some("1")) {
+            let childEnvironment = HashMap<String, String>()
+            for ((name, value) in getVariables()) { childEnvironment[name] = value }
+            childEnvironment["CKB_R13_TRANSCRIPT_BOUNDARY_CHILD"] = "1"
+            let child = launch("target/release/unittest_bin/cangjie_community_knowledge_base_test", [
+                "--filter=*CangjieEvalAbcdeRunnerTest.r7Neg04UnsafeTranscriptDestroysEvidenceAndRuntimeOriginals",
+                "--no-color", "--no-progress"],
+                environment: childEnvironment,
+                stdOut: ProcessRedirect.Pipe, stdErr: ProcessRedirect.Pipe)
+            let output = child.waitOutput()
+            let summary = try { String.fromUtf8(output[1]) }
+                catch (_: Exception) { "invalid_response_encoding" }
+            @Expect(output[0], Int64(0))
+            @Expect(summary.contains("PASSED: 1, SKIPPED:"), true)
+            @Expect(summary.contains("ERROR: 0"), true)
+            @Expect(summary.contains("FAILED: 0"), true)
+            return
+        }
         let root="target/r7-transcript-${ckbCoreNowMillis()}";Directory.create(Path(root),recursive:true);let evidence="${root}/attempt.jsonl";let runtime="${root}/runtime.jsonl"
         File.writeTo(Path(evidence),[0xff,0xfe,0x80]);File.writeTo(Path(runtime),[0xff,0xfe,0x80]);let invalid=ckbAbcdeSanitizeTranscriptArtifact(evidence,runtime);@Expect(invalid.ok,false);@Expect(invalid.diagnostic,"invalid_response_encoding");@Expect(String.fromUtf8(File.readFrom(Path(evidence))),"");@Expect(exists(Path(runtime)),false)
         r7WriteRepeatedBytes(evidence, runtime, 16800000);let twoTurnSized=ckbAbcdeSanitizeTranscriptArtifact(evidence,runtime);@Expect(twoTurnSized.ok,true);@Expect(twoTurnSized.text.size,16800000);@Expect(File.readFrom(Path(evidence)).size,16800000);@Expect(exists(Path(runtime)),true)
