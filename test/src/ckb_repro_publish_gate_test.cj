@@ -410,6 +410,18 @@ public class CkbReproPublishGateTest {
         @Expect(source.contains("refs/remotes/origin/tags"), false)
     }
 
+    // P9-PIPE-01: short-lived children must not lose output during wait().
+    @TestCase
+    public func p9PipeReadersFinishBeforeProcessWait(): Unit {
+        for (i in 0..32) {
+            let result = p9TestCommand("/bin/sh", ["-c",
+                "printf 'out-中文😀-${i}'; printf 'err-中文😀-${i}' >&2"])
+            @Expect(result[0], Int64(0))
+            @Expect(result[1], "ok")
+            @Expect(result[2], "out-中文😀-${i}")
+        }
+    }
+
     @TestCase
     public func p9Neg05GitEvidenceUsesCanonicalAuthorityRoot(): Unit {
         let created = p9TestCommand("mktemp",
@@ -718,8 +730,9 @@ private func p9TestCommand(command: String, args: Array<String>):
             stdErr: ProcessRedirect.Pipe)
         let stdout = spawn { => p9TestReadPipe(process.stdOutPipe) }
         let stderr = spawn { => p9TestReadPipe(process.stdErrPipe) }
-        let code = process.wait()
+        // wait() closes process pipes; collect both concurrent readers first.
         let output = stdout.get(); let error = stderr.get()
+        let code = process.wait()
         if (output[0] != "ok") { return (code, output[0], "") }
         if (error[0] != "ok") { return (code, error[0], "") }
         (code, "ok", if (output[1] == "") { error[1] } else { output[1] })
