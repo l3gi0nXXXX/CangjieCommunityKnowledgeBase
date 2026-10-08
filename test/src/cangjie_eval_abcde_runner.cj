@@ -1,4 +1,4 @@
-public package cangjie_community_knowledge_base_test
+package cangjie_community_knowledge_base_test
 
 import std.collection.{ArrayList, HashSet}
 import std.convert.Parsable
@@ -1645,6 +1645,42 @@ private func ckbAbcdeWaitForCertificationIdentity(options: CkbAbcdeRunnerOptions
 
 public func ckbAbcdeCertificationReadinessDeadlineMillis(): Int64 { 900000 }
 public func ckbAbcdeDevelopmentToolProbeTimeoutSeconds(): Int64 { 30 }
+
+public func ckbAbcdeKnowledgeRequestBudgetSeconds(perAttemptMillis: Int64,
+    retryCount: Int64, totalMillis: Int64): Int64 {
+    // Leave the existing smoke allowance for non-embedding work, and retain
+    // the runner's one-hour ceiling without overflowing untrusted config.
+    let maximumMillis: Int64 = 3570000
+    var budget = totalMillis
+    if (budget <= 0) {
+        let perAttempt = if (perAttemptMillis > 0) { perAttemptMillis } else { 10000 }
+        let retries = if (retryCount < 0) { 0 } else { retryCount }
+        if (perAttempt > maximumMillis || retries >= maximumMillis / perAttempt) { return -1 }
+        budget = perAttempt * (retries + 1)
+    }
+    if (budget > maximumMillis) { return -1 }
+    budget / 1000 + (if (budget % 1000 == 0) { 0 } else { 1 }) + 30
+}
+
+public func ckbAbcdeKnowledgeRequestTimeoutSeconds(options: CkbAbcdeRunnerOptions): Int64 {
+    if (!((options.runMode == "certification" || options.targetedStudent) &&
+        options.generationProtocol == "completion-only-v1")) {
+        return ckbAbcdeDevelopmentToolProbeTimeoutSeconds()
+    }
+    if (options.ckbConfig == "" || !exists(Path(options.ckbConfig))) { return -1 }
+    try {
+        let config = loadCkbRuntimeConfig(options.ckbConfig)
+        ckbAbcdeKnowledgeRequestBudgetSeconds(config.embeddingTimeoutMillis,
+            config.embeddingRetryCount, config.embeddingTotalTimeoutMillis)
+    } catch (_: Exception) { -1 }
+}
+
+public func ckbAbcdeKnowledgeRequestExitDiagnostic(exitCode: Int64): String {
+    if (exitCode == 0) { "ok" }
+    else if (exitCode == 28) { "knowledge_request_timeout" }
+    else { "knowledge_transport_failure" }
+}
+
 public func ckbAbcdeCertificationProbeMaxTimeSeconds(remainingMillis: Int64): Int64 {
     if (remainingMillis < 1000) { return 0 }
     let remainingSeconds = remainingMillis / 1000
@@ -2017,7 +2053,14 @@ public func ckbAbcdeSmokeTaskContextJsonForTest(): String {
     ckbAbcdeSmokeTaskContextJson()
 }
 
-private func ckbAbcdeRunCaseGroup(options: CkbAbcdeRunnerOptions, runRoot: String, caseId: String, group: String, previousGroup: String): String {
+public func ckbAbcdeKnowledgeCaseForTest(options: CkbAbcdeRunnerOptions, runRoot: String,
+    caseId: String, executor: (String, String) -> CkbAbcdeCommandResult): String {
+    ckbAbcdeRunCaseGroup(options, runRoot, caseId, CkbAbcdeGroups.D, "",
+        knowledgeExecutor: executor)
+}
+
+private func ckbAbcdeRunCaseGroup(options: CkbAbcdeRunnerOptions, runRoot: String, caseId: String, group: String, previousGroup: String,
+    knowledgeExecutor!: (String, String) -> CkbAbcdeCommandResult = ckbAbcdeRunShell): String {
     let completionGeneration=options.generationProtocol=="completion-only-v1"&&
         (options.runMode=="certification"||options.targetedStudent)
     let caseSrc = "${options.datasetRoot}/${caseId}"
@@ -2063,7 +2106,12 @@ private func ckbAbcdeRunCaseGroup(options: CkbAbcdeRunnerOptions, runRoot: Strin
         ckbAbcdeRunMcpStdioSmoke(options, groupRoot, taskContextJson: taskContextJson)
     }
     if (group == CkbAbcdeGroups.D) {
-        if(!((options.runMode=="certification"||options.targetedStudent)&&options.generationProtocol=="completion-only-v1"&&options.evaluateFrozen)){ckbAbcdeRunMcpHttpSmoke(options, groupRoot, taskContextJson: taskContextJson)}
+        if(!((options.runMode=="certification"||options.targetedStudent)&&options.generationProtocol=="completion-only-v1"&&options.evaluateFrozen)){
+            let knowledgeDiagnostic = ckbAbcdeRunMcpHttpSmoke(options, groupRoot, taskContextJson: taskContextJson, executor: knowledgeExecutor)
+            if (completionGeneration && knowledgeDiagnostic != "ok") {
+                return "{\"caseId\":\"${caseId}\",\"group\":\"${group}\",\"status\":\"failed\",\"diagnostic\":\"${knowledgeDiagnostic}\"}"
+            }
+        }
     }
 
     let mcpConfig = renderCkbAbcdeMcpConfig(group, options.ckbBin, options.ckbConfig, options.ckbStore, options.ckbHttpBase, taskContextJson: taskContextJson)
@@ -2955,7 +3003,7 @@ private func ckbAbcdeRunClaudeOnceInCertificationSandbox(group:String,groupRoot:
     let command=ckbAbcdeCertificationClaudeCommand(groupRoot,runtimeHome,profilePath,claudeExecutable,expectedModel,transcript,stderr,attempt:attempt)
     let script=ckbAbcdeClaudeTimeoutShell(command,stderr,modelTimeoutSeconds)+"; cp ${ckbAbcdeShellQuote(transcript)} ${ckbAbcdeShellQuote(evidenceTranscript)} 2>/dev/null || true; cp ${ckbAbcdeShellQuote(stderr)} ${ckbAbcdeShellQuote(evidenceStderr)} 2>/dev/null || true; exit $code";let result=ckbAbcdeRunShell(script,workspace);try{_=launch("/bin/rm",["-f",ckbAbcdeSandboxPromptPath(runtimeHome)]).wait()}catch(_:Exception){};result
 }
-public func ckbAbcdeCertificationClaudeCommand(groupRoot:String,runtimeHome:String,profilePath:String,claudeExecutable:String,expectedModel:String,transcript:String,stderr:String,attempt!:Int64=1):String{"session_id=$(uuidgen | tr '[:upper:]' '[:lower:]'); printf '%s' \"$session_id\" > ${ckbAbcdeShellQuote("${groupRoot}/session-id.attempt-${attempt}.txt")}; HOME=${ckbAbcdeShellQuote(runtimeHome)} PATH=${ckbAbcdeShellQuote("${runtimeHome}/bin")}:\"$PATH\" TMPDIR=${ckbAbcdeShellQuote("${runtimeHome}/tmp")} CLAUDE_CODE_TMPDIR=${ckbAbcdeShellQuote("${runtimeHome}/tmp")} CLAUDE_TMPDIR=${ckbAbcdeShellQuote("${runtimeHome}/tmp")} XDG_CONFIG_HOME=${ckbAbcdeShellQuote("${runtimeHome}/xdg-config")} XDG_CACHE_HOME=${ckbAbcdeShellQuote("${runtimeHome}/xdg-cache")} CLAUDE_CONFIG_DIR=${ckbAbcdeShellQuote("${runtimeHome}/claude-config")} ANTHROPIC_AUTH_TOKEN=\"$GLM_API_KEY\" ANTHROPIC_BASE_URL=\"$GLM_BASE_URL\" ANTHROPIC_MODEL=${ckbAbcdeShellQuote(expectedModel)} ANTHROPIC_MAX_RETRIES=0 CLAUDE_CODE_MAX_RETRIES=0 CLAUDE_CODE_DISABLE_THINKING=1 CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING=1 DISABLE_INTERLEAVED_THINKING=1 CLAUDE_CODE_EFFORT_LEVEL=low CLAUDE_CODE_MAX_OUTPUT_TOKENS=65536 MAX_THINKING_TOKENS=1024 CLAUDE_CODE_EXTRA_BODY=${ckbAbcdeShellQuote("{\"metadata\":{},\"thinking\":{\"type\":\"disabled\"}}") } sandbox-exec -f ${ckbAbcdeShellQuote(profilePath)} ${ckbAbcdeShellQuote(claudeExecutable)} -p --bare --tools '' --disable-slash-commands --setting-sources '' --max-turns 1 --verbose --no-session-persistence --session-id \"$session_id\" --model ${ckbAbcdeShellQuote(expectedModel)} --output-format stream-json --strict-mcp-config --mcp-config ${ckbAbcdeShellQuote("${runtimeHome}/mcp-config.json")} ${ckbAbcdeClaudePermissionFlag()} < ${ckbAbcdeShellQuote(ckbAbcdeSandboxPromptPath(runtimeHome))} > ${ckbAbcdeShellQuote(transcript)} 2> ${ckbAbcdeShellQuote(stderr)}"}
+public func ckbAbcdeCertificationClaudeCommand(groupRoot:String,runtimeHome:String,profilePath:String,claudeExecutable:String,expectedModel:String,transcript:String,stderr:String,attempt!:Int64=1):String{"session_id=$(uuidgen | tr '[:upper:]' '[:lower:]'); printf '%s' \"$session_id\" > ${ckbAbcdeShellQuote("${groupRoot}/session-id.attempt-${attempt}.txt")}; HOME=${ckbAbcdeShellQuote(runtimeHome)} PATH=${ckbAbcdeShellQuote("${runtimeHome}/bin")}:\"$PATH\" TMPDIR=${ckbAbcdeShellQuote("${runtimeHome}/tmp")} CLAUDE_CODE_TMPDIR=${ckbAbcdeShellQuote("${runtimeHome}/tmp")} CLAUDE_TMPDIR=${ckbAbcdeShellQuote("${runtimeHome}/tmp")} XDG_CONFIG_HOME=${ckbAbcdeShellQuote("${runtimeHome}/xdg-config")} XDG_CACHE_HOME=${ckbAbcdeShellQuote("${runtimeHome}/xdg-cache")} CLAUDE_CONFIG_DIR=${ckbAbcdeShellQuote("${runtimeHome}/claude-config")} ANTHROPIC_AUTH_TOKEN=\"$GLM_API_KEY\" ANTHROPIC_BASE_URL=\"$GLM_BASE_URL\" ANTHROPIC_MODEL=${ckbAbcdeShellQuote(expectedModel)} ANTHROPIC_MAX_RETRIES=0 CLAUDE_CODE_MAX_RETRIES=0 CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1 CLAUDE_CODE_DISABLE_THINKING=1 CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING=1 DISABLE_INTERLEAVED_THINKING=1 CLAUDE_CODE_EFFORT_LEVEL=low CLAUDE_CODE_MAX_OUTPUT_TOKENS=65536 MAX_THINKING_TOKENS=1024 CLAUDE_CODE_EXTRA_BODY=${ckbAbcdeShellQuote("{\"metadata\":{},\"thinking\":{\"type\":\"disabled\"}}") } sandbox-exec -f ${ckbAbcdeShellQuote(profilePath)} ${ckbAbcdeShellQuote(claudeExecutable)} -p --bare --tools '' --disable-slash-commands --setting-sources '' --max-turns 1 --verbose --no-session-persistence --session-id \"$session_id\" --model ${ckbAbcdeShellQuote(expectedModel)} --output-format stream-json --strict-mcp-config --mcp-config ${ckbAbcdeShellQuote("${runtimeHome}/mcp-config.json")} ${ckbAbcdeClaudePermissionFlag()} < ${ckbAbcdeShellQuote(ckbAbcdeSandboxPromptPath(runtimeHome))} > ${ckbAbcdeShellQuote(transcript)} 2> ${ckbAbcdeShellQuote(stderr)}"}
 
 private func ckbAbcdeRunClaudeOnce(group: String, groupRoot: String, workspace: String, runtimeHome: String, docsRoot: String, caseSrc: String, ckbBin: String, ckbConfig: String, ckbStore: String, claudeBin: String, attempt: Int64, expectedModel: String, modelTimeoutSeconds: Int64, modelEffort: String, modelMaxBudgetUsd: String): CkbAbcdeCommandResult {
     var addDir = "--add-dir ${ckbAbcdeShellQuote(workspace)}"
@@ -3098,7 +3146,12 @@ private func ckbAbcdeRunMcpStdioSmoke(options: CkbAbcdeRunnerOptions, groupRoot:
     ckbAbcdeWriteText("${groupRoot}/parity.jsonl", ckbAbcdeRenderParityObservationJson(observation) + "\n")
 }
 
-private func ckbAbcdeRunMcpHttpSmoke(options: CkbAbcdeRunnerOptions, groupRoot: String, taskContextJson!: String = ckbAbcdeSmokeTaskContextJson()): Unit {
+private func ckbAbcdeRunMcpHttpSmoke(options: CkbAbcdeRunnerOptions, groupRoot: String, taskContextJson!: String = ckbAbcdeSmokeTaskContextJson(),
+    executor!: (String, String) -> CkbAbcdeCommandResult = ckbAbcdeRunShell): String {
+    ckbAbcdeWriteText("${groupRoot}/mcp-http-tool-call.exit", "-1")
+    let timeoutSeconds = ckbAbcdeKnowledgeRequestTimeoutSeconds(options)
+    if (timeoutSeconds < 1) { return "knowledge_request_budget_invalid" }
+
     let initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ckb-abcde-runner\",\"version\":\"1.0\"}}}"
     let initializedBody = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":{}}"
     let callBody = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"cangjie_task_knowledge_pack\",\"arguments\":{}}}"
@@ -3112,9 +3165,10 @@ private func ckbAbcdeRunMcpHttpSmoke(options: CkbAbcdeRunnerOptions, groupRoot: 
         "printf '%s\\n' \"$sid\" > ${ckbAbcdeShellQuote("${groupRoot}/mcp-http-session-id.txt")}; " +
         "if [ -z \"$sid\" ]; then exit 4; fi; " +
         "curl --max-time 5 -fsS -X POST -H 'Accept: application/json, text/event-stream' -H 'Content-Type: application/json' -H ${ckbAbcdeShellQuote(boundHeader)} -H ${ckbAbcdeShellQuote(boundHashHeader)} -H \"Mcp-Session-Id: $sid\" -H 'MCP-Protocol-Version: 2025-06-18' --data-binary @${ckbAbcdeShellQuote("${groupRoot}/mcp-http-initialized-request.json")} ${ckbAbcdeShellQuote("${options.ckbHttpBase}/mcp")} > ${ckbAbcdeShellQuote("${groupRoot}/mcp-http-initialized-response.txt")} 2> ${ckbAbcdeShellQuote("${groupRoot}/mcp-http-initialized.stderr.log")}; " +
-        "curl --max-time ${ckbAbcdeDevelopmentToolProbeTimeoutSeconds()} -fsS -X POST -H 'Accept: application/json, text/event-stream' -H 'Content-Type: application/json' -H ${ckbAbcdeShellQuote(boundHeader)} -H ${ckbAbcdeShellQuote(boundHashHeader)} -H \"Mcp-Session-Id: $sid\" -H 'MCP-Protocol-Version: 2025-06-18' --data-binary @${ckbAbcdeShellQuote("${groupRoot}/mcp-http-tool-call-request.json")} ${ckbAbcdeShellQuote("${options.ckbHttpBase}/mcp")} > ${ckbAbcdeShellQuote("${groupRoot}/mcp-http-tool-call-response.json")} 2> ${ckbAbcdeShellQuote("${groupRoot}/mcp-http-tool-call.stderr.log")}; " +
+        "curl --max-time ${timeoutSeconds} -fsS -X POST -H 'Accept: application/json, text/event-stream' -H 'Content-Type: application/json' -H ${ckbAbcdeShellQuote(boundHeader)} -H ${ckbAbcdeShellQuote(boundHashHeader)} -H \"Mcp-Session-Id: $sid\" -H 'MCP-Protocol-Version: 2025-06-18' --data-binary @${ckbAbcdeShellQuote("${groupRoot}/mcp-http-tool-call-request.json")} ${ckbAbcdeShellQuote("${options.ckbHttpBase}/mcp")} > ${ckbAbcdeShellQuote("${groupRoot}/mcp-http-tool-call-response.json")} 2> ${ckbAbcdeShellQuote("${groupRoot}/mcp-http-tool-call.stderr.log")}; " +
+        "call_exit=$?; printf '%s' \"$call_exit\" > ${ckbAbcdeShellQuote("${groupRoot}/mcp-http-tool-call.exit")}; if [ \"$call_exit\" -ne 0 ]; then exit \"$call_exit\"; fi; " +
         "curl --max-time 5 -fsS -N -H 'Accept: text/event-stream' -H ${ckbAbcdeShellQuote(boundHeader)} -H ${ckbAbcdeShellQuote(boundHashHeader)} -H \"Mcp-Session-Id: $sid\" -H 'MCP-Protocol-Version: 2025-06-18' ${ckbAbcdeShellQuote("${options.ckbHttpBase}/mcp")}"
-    let get = ckbAbcdeRunShell(script, "")
+    let get = executor(script, "")
     ckbAbcdeWriteText("${groupRoot}/mcp-http-smoke.stdout.log", get.stdout)
     ckbAbcdeWriteText("${groupRoot}/mcp-http-smoke.stderr.log", get.stderr)
     let ready = get.stdout.contains("event") || get.stdout.contains("ready")
@@ -3123,6 +3177,9 @@ private func ckbAbcdeRunMcpHttpSmoke(options: CkbAbcdeRunnerOptions, groupRoot: 
     let observation = ckbAbcdeParityObservationFromResponse("CJ-HUMANEVAL-smoke", "mcp_http", callResponse)
     ckbAbcdeWriteText("${groupRoot}/mcp-http-smoke.json", "{\"exitCode\":${get.exitCode},\"ok\":${toolOk},\"taskKnowledgePackCallOk\":${toolOk},\"sseReady\":${ready},\"versionResolutionReturned\":${callResponse.contains("\"versionResolution\"")}}\n")
     ckbAbcdeWriteText("${groupRoot}/parity.jsonl", ckbAbcdeRenderParityObservationJson(observation) + "\n")
+    let callExit = ckbAbcdeParseInt(ckbAbcdeReadText("${groupRoot}/mcp-http-tool-call.exit").trimAscii(), -1)
+    ckbAbcdeKnowledgeRequestExitDiagnostic(callExit)
+
 }
 
 public func ckbAbcdeProbeInProcessTransportParity(service: CkbCommandLoopService, caseId: String, taskContextJson: String): CkbAbcdeParityReport {

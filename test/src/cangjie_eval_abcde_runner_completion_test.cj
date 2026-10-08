@@ -11,6 +11,97 @@ import stdx.encoding.json.*
 
 @Test
 public class CangjieEvalAbcdeRunnerCompletionTest {
+    // R5-KB-03/04: execute the production shell with a local transport fixture.
+    @TestCase
+    public func knowledgeShellPreservesCallOutcomeAndBlocksModelOnFailure(): Unit {
+        let root = Path("target/r5-knowledge-shell-${DateTime.now().toUnixTimeStamp().toMilliseconds()}")
+        let caseId = "CJ-HUMANEVAL-000"
+        Directory.create(root.join("dataset/${caseId}/starter"), recursive: true)
+        File.writeTo(root.join("dataset/${caseId}/prompt.md"), "中文😀 task".toArray())
+        let options = CkbAbcdeRunnerOptions()
+        options.datasetRoot = root.join("dataset").toString()
+        options.ckbConfig = root.join("fixture.conf").toString()
+        options.ckbHttpBase = "http://fixture.invalid"
+        options.runMode = "certification"
+        options.generationProtocol = "completion-only-v1"
+        let prefix = "curl() { case \"$*\" in *mcp-http-initialize-request.json*) printf 'HTTP/1.1 200 OK\\r\\nmcp-session-id: fixture\\r\\n\\r\\n{}'; return 0;; *mcp-http-initialized-request.json*) return 0;; *mcp-http-tool-call-request.json*) if [ \"$2\" -lt 36 ]; then return 28; fi; printf '{}'; return 0;; *) return 28;; esac; }; "
+        try {
+            for (total in [1000, 900000]) {
+                File.writeTo(Path(options.ckbConfig), "embedding.totalTimeoutMillis=${total}\n".toArray())
+                let runRoot = root.join("run-${total}").toString()
+                let groupRoot = "${runRoot}/cases/${caseId}/${CkbAbcdeGroups.D}"
+                Directory.create(Path(groupRoot), recursive: true)
+                // A previous successful attempt must not conceal a later failure.
+                File.writeTo(Path("${groupRoot}/mcp-http-tool-call.exit"), "0".toArray())
+                let calls = ArrayList<String>()
+                let result = ckbAbcdeKnowledgeCaseForTest(options, runRoot, caseId,
+                    {script: String, _: String =>
+                        calls.add(script)
+                        @Expect(script.contains("curl --max-time ${ckbAbcdeKnowledgeRequestTimeoutSeconds(options)} -fsS"), true)
+                        ckbAbcdeRunClaudeTimeoutShellForTest(prefix + script,
+                            root.join("fixture.stderr").toString(), 10, "")
+                    })
+                @Expect(calls.size, 1)
+                @Expect(result.contains("\"status\":\"failed\""), true)
+                @Expect(result.contains("knowledge_request_timeout"), total == 1000)
+                let recorded = String.fromUtf8(File.readFrom(Path("${groupRoot}/mcp-http-tool-call.exit")))
+                let expectedExit = if (total == 1000) { "28" } else { "0" }
+                @Expect("${total}:${recorded}", "${total}:${expectedExit}")
+                // Successful transport with malformed JSON-RPC still fails before prompt/model.
+                @Expect(exists(Path("${groupRoot}/claude-transcript.jsonl")), false)
+                @Expect(exists(Path("${groupRoot}/prompt.md")), false)
+            }
+        } finally { remove(root, recursive: true) }
+    }
+
+    // R5-KB-01: service budget, millisecond rounding and bounded arithmetic.
+    @TestCase
+    public func knowledgeRequestBudgetMatchesEmbeddingDeadline(): Unit {
+        @Expect(ckbAbcdeKnowledgeRequestBudgetSeconds(300000, 2, 0), 930)
+        @Expect(ckbAbcdeKnowledgeRequestBudgetSeconds(300000, 2, 40000), 70)
+        @Expect(ckbAbcdeKnowledgeRequestBudgetSeconds(1, 0, 0), 31)
+        @Expect(ckbAbcdeKnowledgeRequestBudgetSeconds(0, 2, 0), 60)
+        @Expect(ckbAbcdeKnowledgeRequestBudgetSeconds(-1, -1, -1), 40)
+        @Expect(ckbAbcdeKnowledgeRequestBudgetSeconds(1, 0, 3570000), 3600)
+        @Expect(ckbAbcdeKnowledgeRequestBudgetSeconds(1, 0, 3570001), -1)
+        @Expect(ckbAbcdeKnowledgeRequestBudgetSeconds(9223372036854775807, 2, 0), -1)
+        @Expect(ckbAbcdeKnowledgeRequestBudgetSeconds(10000, 9223372036854775807, 0), -1)
+    }
+
+    // R5-KB-02: only isolated config fixtures, including invalid external bytes.
+    @TestCase
+    public func knowledgeRequestConfigIsScopedAndEncodingSafe(): Unit {
+        let root = Path("target/r5-knowledge-中文😀-${DateTime.now().toUnixTimeStamp().toMilliseconds()}")
+        Directory.create(root, recursive: true)
+        let config = root.join("fixture.conf")
+        let options = CkbAbcdeRunnerOptions()
+        options.ckbConfig = config.toString()
+        try {
+            @Expect(ckbAbcdeKnowledgeRequestTimeoutSeconds(options), 30)
+            options.runMode = "certification"
+            options.generationProtocol = "completion-only-v1"
+            @Expect(ckbAbcdeKnowledgeRequestTimeoutSeconds(options), -1)
+            File.writeTo(config, "# 中文😀\nembedding.timeoutMillis=300000\nembedding.retryCount=2\n".toArray())
+            @Expect(ckbAbcdeKnowledgeRequestTimeoutSeconds(options), 930)
+            options.runMode = "development"
+            @Expect(ckbAbcdeKnowledgeRequestTimeoutSeconds(options), 30)
+            options.targetedStudent = true
+            @Expect(ckbAbcdeKnowledgeRequestTimeoutSeconds(options), 930)
+            File.writeTo(config, [UInt8(0xff), UInt8(0xfe)])
+            @Expect(ckbAbcdeKnowledgeRequestTimeoutSeconds(options), -1)
+        } finally { remove(root, recursive: true) }
+    }
+
+    // R5-KB-03: retain the actual tools/call outcome independently of SSE.
+    @TestCase
+    public func knowledgeTransportExitHasExplicitDiagnostic(): Unit {
+        @Expect(ckbAbcdeKnowledgeRequestExitDiagnostic(0), "ok")
+        @Expect(ckbAbcdeKnowledgeRequestExitDiagnostic(28), "knowledge_request_timeout")
+        for (code in [-1, 4, 7, 22, 124]) {
+            @Expect(ckbAbcdeKnowledgeRequestExitDiagnostic(code), "knowledge_transport_failure")
+        }
+    }
+
     @TestCase
     public func targetedStudentParsesExplicitFailureSetWithoutChangingCertification():Unit{
         let targeted=parseCkbAbcdeRunnerOptions(["cangjie-eval-abcde","--targeted-student","--run-mode","development","--case-list","CJ-HUMANEVAL-077,116,145,162","--groups","D"])
@@ -481,6 +572,10 @@ public class CangjieEvalAbcdeRunnerCompletionTest {
         @Expect(command.contains("ANTHROPIC_AUTH_TOKEN=\"$GLM_API_KEY\""),true)
         @Expect(command.contains("ANTHROPIC_BASE_URL=\"$GLM_BASE_URL\""),true)
         @Expect(command.contains("ANTHROPIC_MODEL='GLM-5.2'"),true)
+        // R5-FB-01: a partial stream must not silently start another answer.
+        @Expect(command.contains("CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1"),true)
+        @Expect(command.contains("ANTHROPIC_MAX_RETRIES=0"),true)
+        @Expect(command.contains("CLAUDE_CODE_MAX_RETRIES=0"),true)
         @Expect(command.contains("secret-token"),false)
         @Expect(ckbAbcdeExtractSingleCompletion(p3Terminal("// bash SKILL.md mcp__ are harmless source text\nmain() {}").toArray()).ok,true)
         @Expect(ckbAbcdeExtractSingleCompletion(p3Terminal("// ```cangjie is documentation text\nmain() {}").toArray()).ok,true)
@@ -526,6 +621,10 @@ public class CangjieEvalAbcdeRunnerCompletionTest {
                 "completion_observed_model_mismatch")
         }
         let canonical=glm52TextTerminalWithModel(solution,"GLM-5.2")
+        // R5-FB-02: preserve rejection of a partial answer followed by a replacement.
+        let partialPayload="{\"solution_cj\":\"截断😀"
+        let partial="{\"type\":\"assistant\",\"message\":{\"model\":\"GLM-5.2\",\"content\":[{\"type\":\"text\",\"text\":\"${ckbAbcdeJsonEscape(partialPayload)}\"}]}}\n"
+        @Expect(ckbAbcdeExtractSingleCompletion((partial+canonical).toArray()).ok,false)
         let thinking="{\"type\":\"assistant\",\"message\":{\"model\":\"GLM-5.2\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"检查😀\"}]}}\n"
         @Expect(ckbAbcdeExtractSingleCompletion((thinking+canonical).toArray()).ok,true)
         let duplicate=canonical.split("\n")[1]+"\n"+canonical

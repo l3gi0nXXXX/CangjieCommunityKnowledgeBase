@@ -15,6 +15,12 @@ public class CangjieCertificationControlCliTest {
     public func r6StudentValidationIdentityAndCompletionControlAreCanonical(): Unit {
         let model="GLM-5.2";let claude="claude-code-1.0";let transport=CkbAbcdeGroups.D
         @Expect(ckbStudentCompletionCommandHash(model),
+            "sha256:74dbc82f34b1844efa9819d56b4707ead4cf93e37a34d5841fff79dee828cf1a")
+        // R5-FB-03: the new identity differs only by the explicit fallback guard.
+        let command=ckbAbcdeCertificationClaudeCommand("/CKB/GROUP","/CKB/HOME",
+            "/CKB/PROFILE","/CKB/RUNTIME",model,"/CKB/TRANSCRIPT","/CKB/STDERR")
+        @Expect(benchmarkGapSha256(command.replace(
+            " CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1", "")),
             "sha256:bdc79eb008b91b805475cf28cda90445f879dbf00d28e61cbfa040ef674a8a93")
         let schemaHash=benchmarkGapSha256(ckbAbcdeCompletionOutputSchema());let samplingHash=benchmarkGapSha256("sampling🙂\n")
         let runtimeConfigHash=benchmarkGapSha256("runtime config 中文\n");let capabilityHash=benchmarkGapSha256("capability🙂\n")

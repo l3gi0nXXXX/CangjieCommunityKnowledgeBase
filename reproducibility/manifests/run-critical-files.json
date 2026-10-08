@@ -2,7 +2,7 @@
   "schemaVersion": "ckb-run-critical-files-v1",
   "files": [
     {"path":"src/main.cj","status":"present","sha256":"sha256:af335194f82b3e96184c26796c9518514fc83e32745d836f6c724f95be7bbd52"},
-    {"path":"src/cangjie_eval_abcde_runner.cj","status":"present","sha256":"sha256:c79270e59f8060768ac1fe6de602fef6c8fa309719826b67d38c37db518b5107"},
+    {"path":"src/cangjie_eval_abcde_runner.cj","status":"present","sha256":"sha256:53e33e8d22401f997737e080cee04b0d28ff4e92c8468e71e817087836fb1720"},
     {"path":"src/cangjie_strict_certification.cj","status":"present","sha256":"sha256:4dc016703b9506f7cedb68561128ed01ec77a0cc99180e79218bb96d645ede9c"},
     {"path":"src/cangjie_eval_knowledge_audit.cj","status":"present","sha256":"sha256:de1ed91483fdda2eade6939208098d6e89f28af4d0eac0527812748f3ad20e73"},
     {"path":"src/cangjie_certification_control_cli.cj","status":"present","sha256":"sha256:b005cacced082914de9eb7c0b9b62a4d65ec8f16f5ba774d5777ea9cc1d31fe9"},
