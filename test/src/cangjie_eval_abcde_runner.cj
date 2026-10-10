@@ -1391,7 +1391,8 @@ public func runCangjieEvalAbcde(args: Array<String>): Int64 {
 }
 
 func runCangjieEvalAbcdeFromP8(args: Array<String>, runRoot: String,
-    expectedGenerationSeal: String): (Int64, String) {
+    expectedGenerationSeal: String, evaluatorBinaryHash!: String = "",
+    evaluatorTreeHash!: String = ""): (Int64, String) {
     let options = parseCkbAbcdeRunnerOptions(args)
     if (options.runMode != "certification") { return (1, "") }
     if (runRoot == "" || runRoot != Path(options.runsRoot).join(
@@ -1400,11 +1401,71 @@ func runCangjieEvalAbcdeFromP8(args: Array<String>, runRoot: String,
         (options.generateOnly == options.evaluateFrozen)) { return (1, "") }
     if (options.evaluateFrozen && !ckbAbcdeVerifyGenerationSeal(
         runRoot, expectedGenerationSeal)) { return (1, "") }
+    let resumed = evaluatorBinaryHash != "" || evaluatorTreeHash != ""
+    if (resumed) {
+        if (!options.evaluateFrozen ||
+            !ckbAbcdeStrictSha256(evaluatorBinaryHash) ||
+            !ckbAbcdeStrictSha256(evaluatorTreeHash)) { return (1, "") }
+        try {
+            let manifest = JsonValue.fromStr(ckbAbcdeReadText(
+                "${runRoot}/run-manifest.json")).asObject()
+            let identity = ckbAbcdeEvaluationProvenance(options.runId,
+                ckbAbcdeStrictJsonString(manifest, "runManifestHash"),
+                expectedGenerationSeal, evaluatorBinaryHash, evaluatorTreeHash)
+            if (identity == "") { return (1, "") }
+            ckbAbcdeWriteText("${runRoot}/evaluation-provenance.json", identity)
+        } catch (_: Exception) { return (1, "") }
+    }
     let exitCode = runCangjieEvalAbcdeCore(args, true, true)
+    if (exitCode == 0 && resumed) {
+        try {
+            let upgraded = ckbAbcdeResumeRunnerProvenance(
+                ckbAbcdeReadText("${runRoot}/runner-provenance.json"),
+                benchmarkGapSha256(ckbAbcdeReadText("${runRoot}/evaluation-provenance.json")))
+            if (upgraded == "") { return (1, "") }
+            ckbAbcdeWriteText("${runRoot}/runner-provenance.json", upgraded)
+        } catch (_: Exception) { return (1, "") }
+    }
     if (exitCode != 0 || !options.generateOnly) { return (exitCode, "") }
     let seal = ckbAbcdeCreateGenerationSeal(runRoot)
     if (!ckbAbcdeGenerationSealHash(seal)) { return (1, "") }
     (0, seal)
+}
+
+
+func ckbAbcdeEvaluationProvenance(runId: String, runManifestHash: String,
+    generationSealHash: String, evaluatorBinaryHash: String,
+    evaluatorTreeHash: String): String {
+    if (runId == "") { return "" }
+    for (hash in [runManifestHash, generationSealHash, evaluatorBinaryHash,
+        evaluatorTreeHash]) {
+        if (!ckbAbcdeStrictSha256(hash)) { return "" }
+    }
+    "{\"schemaVersion\":\"ckb-frozen-evaluation-provenance-v1\"," +
+        "\"runId\":\"${ckbAbcdeJsonEscape(runId)}\"," +
+        "\"runManifestHash\":\"${runManifestHash}\"," +
+        "\"generationSealHash\":\"${generationSealHash}\"," +
+        "\"evaluatorBinaryHash\":\"${evaluatorBinaryHash}\"," +
+        "\"evaluatorTreeHash\":\"${evaluatorTreeHash}\"}"
+}
+
+func ckbAbcdeResumeRunnerProvenance(original: String, identityHash: String): String {
+    if (!ckbAbcdeStrictSha256(identityHash)) { return "" }
+    try {
+        let object = JsonValue.fromStr(original).asObject()
+        if (object.getFields().size != 10 ||
+            ckbAbcdeStrictJsonString(object, "schemaVersion") !=
+                "ckb-certification-runner-provenance-v1" || !original.endsWith("}")) {
+            return ""
+        }
+        let versioned = original.replace("ckb-certification-runner-provenance-v1",
+            "ckb-certification-runner-provenance-v2")
+        let runes = versioned.toRuneArray()
+        let out = StringBuilder()
+        for (i in 0..runes.size - 1) { out.append(runes[i]) }
+        out.append(",\"evaluationProvenanceHash\":\"${identityHash}\"}")
+        out.toString()
+    } catch (_: Exception) { "" }
 }
 
 

@@ -195,11 +195,11 @@ public class CangjieHumanEvalStrictScoreTest {
         @Expect(score.evidenceLevel, "public_projection")
 
         @Expect(p1ScoreFileHash("../src/cangjie_eval_abcde_runner.cj"),
-            "sha256:90ed46d9c4dfdd70f56fd68e02bc7a3f4fdd9bc8da2c90d7b9e8c44c26e1c165")
+            "sha256:577c3bafc3d28743784804662b70a27e489ec559b10431504b3b2d11e75c089b")
         @Expect(p1ScoreFileHash("../src/cangjie_eval_knowledge_audit.cj"),
             "sha256:de1ed91483fdda2eade6939208098d6e89f28af4d0eac0527812748f3ad20e73")
         @Expect(p1ScoreFileHash("../src/cangjie_strict_certification.cj"),
-            "sha256:4dc016703b9506f7cedb68561128ed01ec77a0cc99180e79218bb96d645ede9c")
+            "sha256:7705bfa786cbf93186a0388d6d8f745115f5b0a203188bd12e68493d1ceb96a0")
     }
 }
 

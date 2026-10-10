@@ -6,6 +6,7 @@ import std.env.getVariable
 import std.time.*
 import std.unittest.*
 import std.unittest.testmacro.*
+import stdx.encoding.json.JsonValue
 
 @Test
 public class CangjieStrictCertificationTest {
@@ -207,6 +208,65 @@ public class CangjieStrictCertificationTest {
 
 @Test
 public class CkbP4IntegratedCertificationTest {
+    @TestCase
+    public func r7EvaluationIdentityPreservesLongUnicodeAndRejectsInvalidHash(): Unit {
+        let text = StringBuilder()
+        for (_ in 0..4096) { text.append("\u{4e2d}\u{6587}\u{1f642}") }
+        let runId = text.toString()
+        let hash = benchmarkGapSha256("fixture")
+        let identity = ckbAbcdeEvaluationProvenance(runId, hash, hash, hash, hash)
+        let parsed = JsonValue.fromStr(identity).asObject()
+        @Expect(parsed.get("runId").getOrThrow().asString().getValue(), runId)
+        @Expect(ckbAbcdeEvaluationProvenance(runId, hash, hash, "bad", hash), "")
+        @Expect(ckbAbcdeEvaluationProvenance(runId, hash, hash, hash, "bad"), "")
+    }
+
+    @TestCase
+    public func r7ResumedEvaluationProvenanceBindsSealAndRejectsDrift(): Unit {
+        let fixture = p4CompletionRun("r7-resume-provenance", "none")
+        let root = Path(fixture.root)
+        let original = String.fromUtf8(File.readFrom(root.join("runner-provenance.json")))
+        let manifest = JsonValue.fromStr(String.fromUtf8(File.readFrom(
+            root.join("run-manifest.json")))).asObject()
+        let runId = manifest.get("runId").getOrThrow().asString().getValue()
+        let manifestHash = manifest.get("runManifestHash").getOrThrow().asString().getValue()
+        let seal = "{\"schemaVersion\":\"isolated-test-checkpoint\"}"
+        File.writeTo(root.join("generation-phase-seal.json"), seal.toArray())
+        let identity = ckbAbcdeEvaluationProvenance(runId, manifestHash,
+            benchmarkGapSha256(seal), benchmarkGapSha256("evaluator-binary"),
+            benchmarkGapSha256("evaluator-source"))
+        File.writeTo(root.join("evaluation-provenance.json"), identity.toArray())
+        // A recovery marker cannot masquerade as an ordinary v1 completion.
+        @Expect(ckbStrictCertificationGateFromRunRoot(fixture.root, fixture.authority).ok, false)
+        let upgraded = ckbAbcdeResumeRunnerProvenance(original, benchmarkGapSha256(identity))
+        @Expect(upgraded != "", true)
+        File.writeTo(root.join("runner-provenance.json"), upgraded.toArray())
+        @Expect(ckbStrictCertificationGateFromRunRoot(fixture.root, fixture.authority).ok, true)
+        let projected = projectCkbPublicEvidenceFromRunFiles(
+            canonicalize(root).toString(), p4Reference(fixture), bindReferenceOutcome: false)
+        @Expect(projected.ok, true)
+        @Expect(projected.score.strictPassed, 164)
+        File.writeTo(root.join("generation-phase-seal.json"), "changed".toArray())
+        @Expect(ckbStrictCertificationGateFromRunRoot(fixture.root, fixture.authority).ok, false)
+        File.writeTo(root.join("generation-phase-seal.json"), seal.toArray())
+        for (invalid in ["{", identity.replace(runId, "different-run"),
+            identity.replace("evaluatorTreeHash", "missingTreeHash"),
+            identity.replace("ckb-frozen-evaluation-provenance-v1", "wrong-schema")]) {
+            File.writeTo(root.join("evaluation-provenance.json"), invalid.toArray())
+            // Rehashing malformed metadata must not make it acceptable.
+            File.writeTo(root.join("runner-provenance.json"),
+                ckbAbcdeResumeRunnerProvenance(original, benchmarkGapSha256(invalid)).toArray())
+            @Expect(ckbStrictCertificationGateFromRunRoot(fixture.root, fixture.authority).ok, false)
+        }
+        File.writeTo(root.join("evaluation-provenance.json"), [UInt8(0xff), UInt8(0xfe)])
+        @Expect(ckbStrictCertificationGateFromRunRoot(fixture.root, fixture.authority).ok, false)
+        remove(root.join("evaluation-provenance.json"))
+        @Expect(ckbStrictCertificationGateFromRunRoot(fixture.root, fixture.authority).ok, false)
+        @Expect(ckbAbcdeResumeRunnerProvenance("{", benchmarkGapSha256(identity)), "")
+        @Expect(ckbAbcdeEvaluationProvenance(runId, "bad", benchmarkGapSha256(seal),
+            benchmarkGapSha256("binary"), benchmarkGapSha256("source")), "")
+    }
+
     @TestCase
     public func p4Ut01ExistingScorePipelineNamesBasePlusByLineage(): Unit {
         let fixture=p4CompletionRun("ut-score","none");let projected=projectCkbPublicEvidenceFromRunFiles(canonicalize(Path(fixture.root)).toString(),p4Reference(fixture),bindReferenceOutcome:false)

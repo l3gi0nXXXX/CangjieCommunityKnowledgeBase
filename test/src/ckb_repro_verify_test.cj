@@ -21,8 +21,12 @@ private class P8InterruptedReadOperation <: CkbReproNativeReadOperation {
 private class P8ProductionRunnerProbe <: CkbReproRunnerInvoker {
     public var calls: Int64 = 0
     public var exitCode: Int64 = 9
+    public var generateCalls: Int64 = 0
+    public var evaluateCalls: Int64 = 0
+    public var evaluatedSeal: String = ""
     public func generate(args: Array<String>, runRoot: String):
         (Int64, String) {
+        this.generateCalls += 1
         this.calls += 1; this.exitCode
         (this.exitCode, if (this.exitCode == 0) {
             "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -30,6 +34,8 @@ private class P8ProductionRunnerProbe <: CkbReproRunnerInvoker {
     }
     public func evaluate(args: Array<String>, runRoot: String,
         expectedGenerationSeal: String): Int64 {
+        this.evaluateCalls += 1
+        this.evaluatedSeal = expectedGenerationSeal
         this.calls += 1; this.exitCode
     }
 }
@@ -367,6 +373,50 @@ public class CkbReproVerifyTest {
             File.writeTo(path, [0xff, 0xfe])
             @Expect(probe.privatePathDependencyCount(), 1)
         } finally { p8Remove(root) }
+    }
+
+    @TestCase
+    public func r7ResumeOptionsAndUnboundProductionEntryFailClosed(): Unit {
+        let args = ["--mode", "run-certify",
+            "--work-root", "/tmp/r7/work", "--runtime-root", "/tmp/r7/runtime",
+            "--qdrant-root", "/tmp/r7/qdrant", "--source-root", "/tmp/r7/source",
+            "--candidate-root", "/tmp/r7/candidate",
+            "--repository-root", "/tmp/r7/repository",
+            "--p0-manifest", "/tmp/r7/inputs/p0.json",
+            "--p1-score-contract", "/tmp/r7/inputs/p1.json",
+            "--p2-logical-snapshot", "/tmp/r7/inputs/p2.tar",
+            "--p3-qdrant-snapshot", "/tmp/r7/inputs/p3.snapshot",
+            "--p4-build-proof", "/tmp/r7/inputs/p4.json",
+            "--p6-environment-lock", "/tmp/r7/inputs/p6.json",
+            "--run-candidate-commit", "0123456789abcdef0123456789abcdef01234567"]
+        let resumed = ArrayList<String>(); resumed.add(all: args)
+        resumed.add("--resume-generation-seal"); resumed.add(p8Hash("seal"))
+        resumed.add("--evaluation-repository-root"); resumed.add("/nonexistent/r7-evaluator")
+        let parsed = parseCkbReproVerifyOptions(resumed.toArray())
+        @Expect(parsed.ok, true)
+        @Expect(parsed.options.resumeGenerationSeal, p8Hash("seal"))
+        let blocked = executeCkbReproP8AProductionAssembly(resumed.toArray(),
+            "4GB", false, CkbReproP8AProductionAssembly())
+        @Expect(blocked.exitCode, 2)
+        @Expect(blocked.output.contains("resume_evaluator_identity_unreadable"), true)
+        @Expect(blocked.output.contains("\"ok\""), false)
+        for (invalid in ["", "sha256:bad", "中文🙂"]) {
+            let values = ArrayList<String>(); values.add(all: args)
+            values.add("--resume-generation-seal"); values.add(invalid)
+            @Expect(parseCkbReproVerifyOptions(values.toArray()).ok, false)
+        }
+        resumed.add("--resume-generation-seal"); resumed.add(p8Hash("duplicate"))
+        @Expect(parseCkbReproVerifyOptions(resumed.toArray()).diagnostic,
+            "verify_argument_duplicate_or_empty")
+        let release = ArrayList<String>()
+        release.add(all: args[0..args.size - 2])
+        release[1] = "release-verify"
+        release.add("--release-commit")
+        release.add("0123456789abcdef0123456789abcdef01234567")
+        release.add("--p8-reference"); release.add("/tmp/r7/inputs/p8.json")
+        release.add("--resume-generation-seal"); release.add(p8Hash("seal"))
+        @Expect(parseCkbReproVerifyOptions(release.toArray()).diagnostic,
+            "resume_generation_seal_invalid")
     }
 
     @TestCase
@@ -1260,6 +1310,26 @@ public class CkbReproVerifyTest {
         @Expect(runner.calls, 3)
         @Expect(inspector.calls, 1)
         @Expect(inspector.runRoot, "/tmp/runs/p8-production-probe")
+
+        let beforeGeneration = runner.generateCalls
+        let beforeEvaluation = runner.evaluateCalls
+        runOptions.resumeGenerationSeal = p8Hash("sealed-existing-run")
+        let resumed = CkbP8ProductionReferenceRunOperation(
+            referenceManifest, lock, inputs, preflight, runner, "authority",
+            inspector: inspector).execute(runOptions)
+        @Expect(resumed.ok, true)
+        @Expect(runner.generateCalls, beforeGeneration)
+        @Expect(runner.evaluateCalls, beforeEvaluation + 1)
+        @Expect(runner.evaluatedSeal, runOptions.resumeGenerationSeal)
+        @Expect(inspector.calls, 2)
+        runner.exitCode = 7
+        let failedResume = CkbP8ProductionReferenceRunOperation(
+            referenceManifest, lock, inputs, preflight, runner, "authority",
+            inspector: inspector).execute(runOptions)
+        @Expect(failedResume.diagnostic, "reference_runner_failed")
+        @Expect(runner.generateCalls, beforeGeneration)
+        @Expect(runner.evaluateCalls, beforeEvaluation + 2)
+        @Expect(inspector.calls, 2)
     }
 
     @TestCase

@@ -256,7 +256,7 @@ public func ckbStrictCertificationGateFromRunRoot(runRoot: String, authorityMani
         if(studentBinding!="ok"){gate.fail(studentBinding);return gate}
     }
     var ownerPid:Int64=-1;var stopPid:Int64=-2;var alive=true;var ownerBinary="";var ownerLaunch="";var ownerCommand="";try{let own=JsonValue.fromStr(owner).asObject();if(own.getFields().size!=5||!ckbCertUniqueFields(owner,["schemaVersion","pid","binaryHash","launchSpecHash","commandHash"])||ckbCertString(own,"schemaVersion")!="ckb-certification-http-owner-v1"||!ckbCertHash(ckbCertString(own,"binaryHash"))||!ckbCertHash(ckbCertString(own,"launchSpecHash"))||!ckbCertHash(ckbCertString(own,"commandHash"))){gate.fail("http_owner_invalid")};ownerPid=ckbCertInt(own,"pid");ownerBinary=ckbCertString(own,"binaryHash");ownerLaunch=ckbCertString(own,"launchSpecHash");ownerCommand=ckbCertString(own,"commandHash");let stop=JsonValue.fromStr(stopped).asObject();if(stop.getFields().size!=4||!ckbCertUniqueFields(stopped,["schemaVersion","pid","stopMethod","aliveAfterStop"])||ckbCertString(stop,"schemaVersion")!="ckb-certification-http-stop-v1"){gate.fail("http_stop_invalid")};stopPid=ckbCertInt(stop,"pid");alive=ckbCertBool(stop,"aliveAfterStop");let method=ckbCertString(stop,"stopMethod");if(method!="term"&&method!="kill"){gate.fail("http_stop_method_invalid")}}catch(_:Exception){gate.fail("http_lifecycle_malformed")}
-    var provenanceOk=false;try{let p=JsonValue.fromStr(provenance).asObject();provenanceOk=p.getFields().size==10&&ckbCertUniqueFields(provenance,["schemaVersion","runId","canonicalRunRootHash","runManifestHash","runnerBinaryHash","launchSpecHash","commandHash","authorityHash","caseCount","resultManifestHash"])&&ckbCertString(p,"schemaVersion")=="ckb-certification-runner-provenance-v1"&&ckbCertString(p,"runId")==declaredRunId&&ckbCertString(p,"canonicalRunRootHash")==benchmarkGapSha256(canonicalize(root).toString())&&ckbCertString(p,"runManifestHash")==declaredRunHash&&ckbCertString(p,"runnerBinaryHash")==declaredBinary&&ckbCertString(p,"launchSpecHash")==declaredLaunch&&ckbCertString(p,"commandHash")==declaredCommand&&ckbCertString(p,"authorityHash")==benchmarkGapSha256(authorityManifestText)&&ckbCertInt(p,"caseCount")==164&&ckbCertString(p,"resultManifestHash")==benchmarkGapSha256(results)}catch(_:Exception){}
+    var provenanceOk=false;try{let p=JsonValue.fromStr(provenance).asObject();provenanceOk=ckbStrictEvaluationProvenanceValid(root,p,declaredRunId,declaredRunHash)&&ckbCertUniqueFields(provenance,["schemaVersion","runId","canonicalRunRootHash","runManifestHash","runnerBinaryHash","launchSpecHash","commandHash","authorityHash","caseCount","resultManifestHash"])&&(ckbCertString(p,"schemaVersion")!="ckb-certification-runner-provenance-v2"||ckbCertUniqueFields(provenance,["evaluationProvenanceHash"]))&&ckbCertString(p,"runId")==declaredRunId&&ckbCertString(p,"canonicalRunRootHash")==benchmarkGapSha256(canonicalize(root).toString())&&ckbCertString(p,"runManifestHash")==declaredRunHash&&ckbCertString(p,"runnerBinaryHash")==declaredBinary&&ckbCertString(p,"launchSpecHash")==declaredLaunch&&ckbCertString(p,"commandHash")==declaredCommand&&ckbCertString(p,"authorityHash")==benchmarkGapSha256(authorityManifestText)&&ckbCertInt(p,"caseCount")==164&&ckbCertString(p,"resultManifestHash")==benchmarkGapSha256(results)}catch(_:Exception){}
     if(frozenHash!=benchmarkGapSha256(frozen)||providerHash!=benchmarkGapSha256(provider)||declaredPreflight!=benchmarkGapSha256(preflight)||declaredModel!=providerModel||declaredClaude!=providerClaude||declaredTimeout<=0||!ckbCertHash(declaredFingerprint)||!ckbCertHash(declaredBinary)||!ckbCertHash(declaredLaunch)||!ckbCertHash(declaredCommand)||ownerBinary!=declaredBinary||ownerLaunch!=declaredLaunch||ownerCommand!=declaredCommand||!provenanceOk||ownerPid<=0||ownerPid!=stopPid||alive){gate.fail("run_manifest_artifact_binding_mismatch");return gate}
     try{let frozenObject=JsonValue.fromStr(frozen).asObject();let envelope=JsonValue.fromStr(identity).asObject();if(envelope.getFields().size!=4||!ckbCertUniqueFields(identity,["ok","apiVersion","data","diagnostics","schemaVersion","activeVersion","pointerIdentityHash","candidateChecksum"])||!ckbCertBool(envelope,"ok")){gate.fail("http_identity_binding_mismatch");return gate};let data=envelope.get("data").getOrThrow().asObject();if(data.getFields().size!=4||ckbCertString(data,"schemaVersion")!="ckb-certification-identity-v1"||ckbCertString(data,"activeVersion")!=ckbCertString(frozenObject,"knowledgeVersion")||ckbCertString(data,"pointerIdentityHash")!=ckbCertString(frozenObject,"activePointerHash")||ckbCertString(data,"candidateChecksum")!=ckbCertString(frozenObject,"candidateChecksum")){gate.fail("http_identity_binding_mismatch");return gate}}catch(_:Exception){gate.fail("http_identity_binding_mismatch");return gate}
     var seed="${benchmarkGapSha256(preflight)}|${benchmarkGapSha256(runManifest)}|${frozenHash}|${providerHash}|${benchmarkGapSha256(owner)}|${benchmarkGapSha256(identity)}|${benchmarkGapSha256(stopped)}|${benchmarkGapSha256(provenance)}|${declaredModel}|${declaredFingerprint}|${benchmarkGapSha256(authorityManifestText)}|"
@@ -410,3 +410,31 @@ private func ckbCertBool(o:JsonObject,k:String):Bool{match(o.get(k)){case Some(v
 private func ckbCertUniqueFields(raw:String,keys:Array<String>):Bool{for(key in keys){if(raw.split("\"${key}\"").size!=2){return false}};true}
 private func ckbCertHash(v:String):Bool{if(v.toRuneArray().size!=71||!v.startsWith("sha256:")){return false};for(c in v.toRuneArray()[7..71]){if(!((c>=r'0'&&c<=r'9')||(c>=r'a'&&c<=r'f'))){return false}};true}
 private func ckbCertCaseId(i:Int64):String{if(i<10){"CJ-HUMANEVAL-00${i}"}else if(i<100){"CJ-HUMANEVAL-0${i}"}else{"CJ-HUMANEVAL-${i}"}}
+
+
+private func ckbStrictEvaluationProvenanceValid(root: Path, provenance: JsonObject,
+    runId: String, runManifestHash: String): Bool {
+    try {
+        let sidecar = root.join("evaluation-provenance.json")
+        let schema = ckbCertString(provenance, "schemaVersion")
+        if (schema == "ckb-certification-runner-provenance-v1") {
+            return provenance.getFields().size == 10 && !exists(sidecar)
+        }
+        if (schema != "ckb-certification-runner-provenance-v2" ||
+            provenance.getFields().size != 11) { return false }
+        let text = String.fromUtf8(File.readFrom(sidecar))
+        if (ckbCertString(provenance, "evaluationProvenanceHash") !=
+            benchmarkGapSha256(text)) { return false }
+        let identity = JsonValue.fromStr(text).asObject()
+        identity.getFields().size == 6 && ckbCertUniqueFields(text,
+            ["schemaVersion", "runId", "runManifestHash", "generationSealHash",
+             "evaluatorBinaryHash", "evaluatorTreeHash"]) &&
+            ckbCertString(identity, "schemaVersion") == "ckb-frozen-evaluation-provenance-v1" &&
+            ckbCertString(identity, "runId") == runId &&
+            ckbCertString(identity, "runManifestHash") == runManifestHash &&
+            ckbCertString(identity, "generationSealHash") == ckbReproBundleHash(
+                File.readFrom(root.join("generation-phase-seal.json"))) &&
+            ckbCertHash(ckbCertString(identity, "evaluatorBinaryHash")) &&
+            ckbCertHash(ckbCertString(identity, "evaluatorTreeHash"))
+    } catch (_: Exception) { false }
+}

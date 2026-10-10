@@ -1,5 +1,8 @@
 package cangjie_community_knowledge_base
 
+import std.env.getCommand
+import std.fs.{File, Path, canonicalize}
+
 class CkbReproP8AProductionAssembly {
     var expected: CkbReproExpectedIdentity = CkbReproExpectedIdentity()
     var hashInputs: CkbReproCertifiedRunHashInputs =
@@ -20,6 +23,26 @@ class CkbReproP8AProductionAssembly {
 func executeCkbReproP8AProductionAssembly(args: Array<String>, heap: String,
     json: Bool, assembly: CkbReproP8AProductionAssembly):
     CkbReproMainCliResult {
+    var evaluatorBinaryHash = ""
+    var evaluatorTreeHash = ""
+    if (args.contains("--resume-generation-seal")) {
+        let parsed = parseCkbReproVerifyOptions(args)
+        if (!parsed.ok) { return ckbP8AMainFailure(parsed.diagnostic, json) }
+        try {
+            let root = canonicalize(Path(parsed.options.evaluationRepositoryRoot)).toString()
+            let critical = parseCkbRunCriticalFilesManifest(File.readFrom(
+                Path(root).join("reproducibility/manifests/run-critical-files.json")))
+            if (!critical[0].ok || !validateCkbRunCriticalFilesManifest(
+                critical[1], root, mode: "execution").ok) {
+                return ckbP8AMainFailure("resume_evaluator_source_invalid", json)
+            }
+            evaluatorTreeHash = computeCkbRunCriticalTreeHash(critical[1], root)
+            evaluatorBinaryHash = ckbReproBundleHash(File.readFrom(
+                canonicalize(Path(getCommand()))))
+        } catch (_: Exception) {
+            return ckbP8AMainFailure("resume_evaluator_identity_unreadable", json)
+        }
+    }
     let probe = match (assembly.probe) {
         case Some(value) => value
         case None => return ckbP8AMainFailure(
@@ -28,7 +51,8 @@ func executeCkbReproP8AProductionAssembly(args: Array<String>, heap: String,
     let executor = newCkbP8AProductionExecutor(assembly.restore,
         assembly.rebuild, assembly.reference, assembly.environment,
         assembly.runnerInputs, assembly.preflight,
-        CkbInProcessReproRunnerInvoker(), assembly.authorityManifestText,
+        CkbInProcessReproRunnerInvoker(evaluatorBinaryHash: evaluatorBinaryHash,
+            evaluatorTreeHash: evaluatorTreeHash), assembly.authorityManifestText,
         lifecycle: assembly.lifecycle)
     let result = runCkbReproProductionCertification(args, heap,
         assembly.expected, assembly.hashInputs, probe, assembly.reference,

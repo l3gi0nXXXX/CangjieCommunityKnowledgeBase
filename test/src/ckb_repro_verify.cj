@@ -382,6 +382,8 @@ public class CkbReproVerifyOptions {
     public var p6EnvironmentLockPath: String = ""
     public var p8ReferencePath: String = ""
     public var runCandidateCommit: String = ""
+    public var resumeGenerationSeal: String = ""
+    public var evaluationRepositoryRoot: String = ""
     public var releaseCommit: String = ""
     // There is intentionally no CLI option for a tag in either pre-tag mode.
     public var tag: String = ""
@@ -732,7 +734,12 @@ public interface CkbReproDocumentationOperation {
 }
 
 public class CkbInProcessReproRunnerInvoker <: CkbReproRunnerInvoker {
-    public init() {}
+    private let evaluatorBinaryHash: String
+    private let evaluatorTreeHash: String
+    public init(evaluatorBinaryHash!: String = "", evaluatorTreeHash!: String = "") {
+        this.evaluatorBinaryHash = evaluatorBinaryHash
+        this.evaluatorTreeHash = evaluatorTreeHash
+    }
     public func generate(args: Array<String>, runRoot: String):
         (Int64, String) {
         runCangjieEvalAbcdeFromP8(args, runRoot, "")
@@ -740,7 +747,9 @@ public class CkbInProcessReproRunnerInvoker <: CkbReproRunnerInvoker {
     public func evaluate(args: Array<String>, runRoot: String,
         expectedGenerationSeal: String): Int64 {
         runCangjieEvalAbcdeFromP8(
-            args, runRoot, expectedGenerationSeal)[0]
+            args, runRoot, expectedGenerationSeal,
+            evaluatorBinaryHash: this.evaluatorBinaryHash,
+            evaluatorTreeHash: this.evaluatorTreeHash)[0]
     }
 }
 
@@ -813,8 +822,12 @@ public class CkbP8ProductionReferenceRunOperation <:
             this.authorityManifestText == "") {
             out.diagnostic = "reference_run_inputs_invalid"; return out
         }
+        let expectedSeal: ?String = if (options.resumeGenerationSeal == "") {
+            None
+        } else { Some(options.resumeGenerationSeal) }
         let exitCode = runCkbReproCertifiedStudent(this.reference, this.lock,
-            this.inputs, this.preflight, this.runner)
+            this.inputs, this.preflight, this.runner,
+            expectedGenerationSeal: expectedSeal)
         if (exitCode != 0) {
             out.diagnostic = "reference_runner_failed"; return out
         }
@@ -2112,6 +2125,8 @@ public func parseCkbReproVerifyOptions(args: Array<String>):
             case "--p8-reference" => out.options.p8ReferencePath = value
             case "--run-candidate-commit" =>
                 out.options.runCandidateCommit = value
+            case "--resume-generation-seal" => out.options.resumeGenerationSeal = value
+            case "--evaluation-repository-root" => out.options.evaluationRepositoryRoot = value
             case "--release-commit" => out.options.releaseCommit = value
             case _ =>
                 out.diagnostic = "verify_argument_unknown"
@@ -2809,6 +2824,14 @@ private func p8ValidateOptions(options: CkbReproVerifyOptions):
     if (options.mode != "run-certify" &&
         options.mode != "release-verify") {
         return p8Failure("verify_mode_invalid")
+    }
+    if (options.resumeGenerationSeal != "" &&
+        (options.mode != "run-certify" || !p8HashValid(options.resumeGenerationSeal))) {
+        return p8Failure("resume_generation_seal_invalid")
+    }
+    if ((options.resumeGenerationSeal == "") != (options.evaluationRepositoryRoot == "") ||
+        (options.evaluationRepositoryRoot != "" && !p8AbsoluteRoot(options.evaluationRepositoryRoot))) {
+        return p8Failure("resume_evaluator_identity_required")
     }
     let roots = [options.workRoot, options.runtimeRoot,
         options.qdrantRoot, options.sourceRoot, options.candidateRoot,
