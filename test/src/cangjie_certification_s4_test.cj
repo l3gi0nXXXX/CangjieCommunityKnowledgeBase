@@ -249,6 +249,10 @@ public class CkbCertificationS4ContractTest {
             frozenSkillBundle.canonicalHash, false)
         @Expect(ckbAbcdeSkillBundleDiagnostic(frozenSkillBytes,
             expectedSkillHash), "ok")
+        @Expect(ckbAbcdeSkillBundleDiagnostic("{".toArray(), expectedSkillHash),
+            "skill_bundle_hash_mismatch")
+        @Expect(ckbAbcdeSkillBundleDiagnostic([UInt8(0xff), UInt8(0xfe)], expectedSkillHash),
+            "skill_bundle_hash_mismatch")
         @Expect(ckbAbcdeSkillBundleDiagnostic(frozenSkillBytes,
             benchmarkGapSha256(String.fromUtf8(frozenSkillBytes))),
             "skill_bundle_hash_mismatch")
