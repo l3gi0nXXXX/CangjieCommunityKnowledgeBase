@@ -1982,19 +1982,28 @@ public func buildCkbReproRunnerArgs(reference: CkbReproReferenceManifest,
 public func runCkbReproCertifiedStudent(reference: CkbReproReferenceManifest,
     lock: CkbReproEnvironmentLock, inputs: CkbReproRunnerInputs,
     preflight: CkbReproEnvironmentPreflightResult,
-    runner: CkbReproRunnerInvoker): Int64 {
+    runner: CkbReproRunnerInvoker,
+    expectedGenerationSeal!: ?String = None): Int64 {
     if (!preflight.ok || !preflight.startAllowed) { return 1 }
     let built = buildCkbReproRunnerArgs(reference, lock, inputs)
     if (!built[0].ok) { return 1 }
-    let generation = ArrayList<String>()
-    generation.add(all: built[1]); generation.add("--generate-only")
     let runRoot = Path(inputs.runsRoot).join(inputs.runId).toString()
-    let generated = runner.generate(generation.toArray(), runRoot)
-    if (generated[0] != 0 || !p6HashValid(generated[1])) { return 1 }
+    let generationSeal = match (expectedGenerationSeal) {
+        case Some(seal) =>
+            // Recovery never falls back to generating a second sample.
+            if (!p6HashValid(seal)) { return 1 }
+            seal
+        case None =>
+            let generation = ArrayList<String>()
+            generation.add(all: built[1]); generation.add("--generate-only")
+            let generated = runner.generate(generation.toArray(), runRoot)
+            if (generated[0] != 0 || !p6HashValid(generated[1])) { return 1 }
+            generated[1]
+    }
     let evaluation = ArrayList<String>()
     evaluation.add(all: built[1]); evaluation.add("--evaluate-frozen")
     evaluation.add("--test-suites"); evaluation.add("base,plus")
-    runner.evaluate(evaluation.toArray(), runRoot, generated[1])
+    runner.evaluate(evaluation.toArray(), runRoot, generationSeal)
 }
 
 private func renderCkbCertifiedRunInput(lock: CkbReproEnvironmentLock): String {

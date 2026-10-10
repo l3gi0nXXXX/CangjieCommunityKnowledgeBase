@@ -12,6 +12,7 @@ private class P6FakeRunner <: CkbReproRunnerInvoker {
     public var args: Array<String> = Array<String>()
     public var history: ArrayList<Array<String>> = ArrayList<Array<String>>()
     public var failAtCall: Int64 = 0
+    public var evaluatedRoot: String = ""
     public var evaluatedSeal: String = ""
     public var generationSeal: String =
         "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -29,6 +30,7 @@ private class P6FakeRunner <: CkbReproRunnerInvoker {
     }
     public func evaluate(value: Array<String>, runRoot: String,
         expectedGenerationSeal: String): Int64 {
+        this.evaluatedRoot = runRoot
         this.evaluatedSeal = expectedGenerationSeal
         this.record(value)
     }
@@ -1315,6 +1317,70 @@ public class CkbReproEnvironmentTest {
         invalidAuthority.observedEnvironmentProjectionHash = "sha256:invalid"
         @Expect(validateCkbReproPreflightCliOptions(invalidAuthority).diagnostic,
             "environment_attestation_authority_invalid")
+    }
+
+    @TestCase
+    public func r7ResumeEvaluatesExistingSealWithoutGenerating(): Unit {
+        let lock = p6FrozenEnvironment()
+        let reference = parseCkbReproReferenceManifest(
+            p6Read("../reproducibility/manifests/reference-run.json"))[1]
+        let inputs = p6RunnerInputs()
+        let seal = p6CertificationSeal()
+        let preflight = runCkbReproEnvironmentPreflight(lock, lock,
+            ckbServiceHeapPreflight("4GB"), seal[0], seal[1])
+        let expected = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        let runner = P6FakeRunner()
+        @Expect(runCkbReproCertifiedStudent(reference, lock, inputs,
+            preflight, runner, expectedGenerationSeal: Some(expected)), 0)
+        @Expect(runner.count, 1)
+        @Expect(runner.args.contains("--generate-only"), false)
+        @Expect(runner.args.contains("--evaluate-frozen"), true)
+        @Expect(runner.args.contains("base,plus"), true)
+        @Expect(runner.evaluatedSeal, expected)
+        @Expect(runner.evaluatedRoot,
+            Path(inputs.runsRoot).join(inputs.runId).toString())
+        let parsed = parseCkbAbcdeRunnerOptions(runner.args)
+        @Expect(parsed.runId, inputs.runId)
+        @Expect(parsed.samplesPerCase, 1)
+        @Expect(parsed.caseStart, 0)
+        @Expect(parsed.caseEnd, 163)
+        let failure = P6FakeRunner()
+        failure.failAtCall = 1
+        @Expect(runCkbReproCertifiedStudent(reference, lock, inputs,
+            preflight, failure, expectedGenerationSeal: Some(expected)), 1)
+        @Expect(failure.count, 1)
+        @Expect(failure.args.contains("--generate-only"), false)
+    }
+
+    @TestCase
+    public func r7ResumeRejectsInvalidSealOrPreflightBeforeRunner(): Unit {
+        let lock = p6FrozenEnvironment()
+        let reference = parseCkbReproReferenceManifest(
+            p6Read("../reproducibility/manifests/reference-run.json"))[1]
+        let inputs = p6RunnerInputs()
+        let seal = p6CertificationSeal()
+        let preflight = runCkbReproEnvironmentPreflight(lock, lock,
+            ckbServiceHeapPreflight("4GB"), seal[0], seal[1])
+        for (invalid in ["", "sha256:bad", "中文🙂", " " ]) {
+            let runner = P6FakeRunner()
+            @Expect(runCkbReproCertifiedStudent(reference, lock, inputs,
+                preflight, runner, expectedGenerationSeal: Some(invalid)), 1)
+            @Expect(runner.count, 0)
+        }
+        let expected = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        let runner = P6FakeRunner()
+        preflight.startAllowed = false
+        @Expect(runCkbReproCertifiedStudent(reference, lock, inputs,
+            preflight, runner, expectedGenerationSeal: Some(expected)), 1)
+        preflight.startAllowed = true
+        preflight.ok = false
+        @Expect(runCkbReproCertifiedStudent(reference, lock, inputs,
+            preflight, runner, expectedGenerationSeal: Some(expected)), 1)
+        preflight.ok = true
+        inputs.runId = ""
+        @Expect(runCkbReproCertifiedStudent(reference, lock, inputs,
+            preflight, runner, expectedGenerationSeal: Some(expected)), 1)
+        @Expect(runner.count, 0)
     }
 
     @TestCase

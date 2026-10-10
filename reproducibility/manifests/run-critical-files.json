@@ -64,7 +64,7 @@
     {"path":"src/ckb_portable_path_normalizer.cj","status":"present","sha256":"sha256:88742dd5cd61c7e44f21cbb7eea3089961db82665b927991cffc5a55f3267ffc"},
     {"path":"src/ckb_repro_bundle.cj","status":"present","sha256":"sha256:694c5ddb4abe4f5dd1280c19315e0b1cfbfd641e29836811af5f1b313ac49b89"},
     {"path":"src/ckb_repro_authority_bundle.cj","status":"present","sha256":"sha256:c216e773e6b8b36095c6e3adfaec561dfd2dc7668564b71d845d93d8d269131e"},
-    {"path":"src/ckb_repro_environment.cj","status":"present","sha256":"sha256:68294824d7bb5217169b78b7a512da209f4ca8c9343b6435fb1b7f45b3a10e96"},
+    {"path":"src/ckb_repro_environment.cj","status":"present","sha256":"sha256:208c7142604af4a87b71c592e55566c681b10050db0eaf2d451209878a386b9f"},
     {"path":"src/ckb_repro_verify.cj","status":"present","sha256":"sha256:031da085e30b7afaa2ab4a7b8d71b2faee0f9dc577b40c30833e8593a5f09eff"}
   ]
 }
