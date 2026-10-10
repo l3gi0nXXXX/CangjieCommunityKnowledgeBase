@@ -11,6 +11,26 @@ import stdx.encoding.json.*
 
 @Test
 public class CangjieEvalAbcdeRunnerCompletionTest {
+    @TestCase
+    public func r7CompletedEvaluationPublishesEvidenceBelowScoreTarget(): Unit {
+        let options = CkbAbcdeRunnerOptions()
+        options.runMode = "certification"
+        options.generationProtocol = "completion-only-v1"
+        options.evaluateFrozen = true
+        @Expect(ckbAbcdeCaseRunExitCode(options, 0, false), 0)
+        @Expect(ckbAbcdeCaseRunExitCode(options, 0, true), 0)
+        @Expect(ckbAbcdeCaseRunExitCode(options, 1, false), 1)
+        @Expect(ckbAbcdeCaseRunExitCode(options, 1, true), 1)
+        options.evaluateFrozen = false
+        options.generateOnly = true
+        @Expect(ckbAbcdeCaseRunExitCode(options, 0, false), 1)
+        options.runMode = "development"
+        options.generateOnly = false
+        options.evaluateFrozen = true
+        @Expect(ckbAbcdeCaseRunExitCode(options, 0, false), 1)
+        @Expect(ckbAbcdeCaseRunExitCode(options, 0, true), 0)
+    }
+
     // R5-KB-03/04: execute the production shell with a local transport fixture.
     @TestCase
     public func knowledgeShellPreservesCallOutcomeAndBlocksModelOnFailure(): Unit {

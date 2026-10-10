@@ -1667,7 +1667,19 @@ private func ckbAbcdeRunCases(options: CkbAbcdeRunnerOptions, runRoot: String): 
     if(options.runMode=="certification"&&ckbFrozenCandidateManifestDiagnostic(FileKnowledgeStore(options.ckbStore),ckbAbcdeReadText(options.frozenCandidateManifestPath))!="ok"){ckbAbcdeEmit(options.internalQuiet,"ABCDE certification blocked: frozen_candidate_store_drift_at_end");return 1}
     let pass1GateOk = if(options.targetedStudent||(options.runMode=="certification"&&options.generationProtocol=="completion-only-v1"&&options.generateOnly)){true}else{ckbAbcdeWritePass1GateArtifactsIfFullRun(options, runRoot)}
     ckbAbcdeEmit(options.internalQuiet,"ABCDE run complete: ${runRoot}")
-    if (failed > 0 || !pass1GateOk) { 1 } else { 0 }
+    ckbAbcdeCaseRunExitCode(options, failed, pass1GateOk)
+}
+
+func ckbAbcdeCaseRunExitCode(options: CkbAbcdeRunnerOptions,
+    executionFailures: Int64, scoreGateOk: Bool): Int64 {
+    if (executionFailures > 0) { return 1 }
+    // A completed evaluation must publish evidence even when the score is low.
+    // P8 independently validates the evidence and applies its score threshold.
+    if (options.runMode == "certification" &&
+        options.generationProtocol == "completion-only-v1" && options.evaluateFrozen) {
+        return 0
+    }
+    if (scoreGateOk) { 0 } else { 1 }
 }
 
 public func ckbAbcdeSelectedCase(options:CkbAbcdeRunnerOptions,caseIndex:Int64):Bool{

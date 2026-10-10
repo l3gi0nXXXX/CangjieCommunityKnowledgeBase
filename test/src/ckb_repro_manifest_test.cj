@@ -57,7 +57,7 @@ public class CkbReproManifestTest {
             mode: "execution")
         @Expect(execution.ok, true)
         @Expect(execution.treeHash,
-            "sha256:efcaae46858139515f1048e60692ce634598e082691948781b100fc127d5268c")
+            "sha256:850f116930fd77cea72b07dcf958d0ae333a65941b0e6ebf99215efa0c1a646b")
         var bundleListed = false
         var plusAuthorityListed = false
         for (file in critical[1].files) {
