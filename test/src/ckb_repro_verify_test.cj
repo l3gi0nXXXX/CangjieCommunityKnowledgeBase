@@ -395,6 +395,17 @@ public class CkbReproVerifyTest {
         let parsed = parseCkbReproVerifyOptions(resumed.toArray())
         @Expect(parsed.ok, true)
         @Expect(parsed.options.resumeGenerationSeal, p8Hash("seal"))
+        let finalizing = ArrayList<String>(); finalizing.add(all: resumed)
+        finalizing.add("--finalize-checkpoint-root"); finalizing.add("/tmp/r7/checkpoint")
+        @Expect(parseCkbReproVerifyOptions(finalizing.toArray()).diagnostic,
+            "finalize_recovery_inputs_required")
+        finalizing.add("--completed-evaluator-binary"); finalizing.add("/tmp/r7/evaluator")
+        @Expect(parseCkbReproVerifyOptions(finalizing.toArray()).ok, true)
+        @Expect(parseCkbReproVerifyOptions(finalizing.toArray()).options.finalizeCheckpointRoot,
+            "/tmp/r7/checkpoint")
+        let invoker = CkbInProcessReproRunnerInvoker(finalizeCheckpointRoot: "/tmp/r7/missing")
+        @Expect(invoker.generate([], "/tmp/r7/missing")[0], 1)
+        @Expect(invoker.evaluate([], "/tmp/r7/missing", p8Hash("seal")), 1)
         let blocked = executeCkbReproP8AProductionAssembly(resumed.toArray(),
             "4GB", false, CkbReproP8AProductionAssembly())
         @Expect(blocked.exitCode, 2)

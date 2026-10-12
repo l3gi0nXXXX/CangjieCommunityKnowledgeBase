@@ -1485,6 +1485,96 @@ func runCangjieEvalAbcdeFromP8(args: Array<String>, runRoot: String,
 }
 
 
+// Called only by the P8 invoker after its existing signed-input and P6 checks.
+// No provider, test worker or HTTP service is started on this path.
+func ckbAbcdeFinalizeCompletedRunFromP8(args: Array<String>, runRoot: String,
+    expectedSeal: String, checkpointRoot: String, completedEvaluatorBinary: String,
+    finalizerBinaryHash: String, finalizerTreeHash: String): String {
+    let options = parseCkbAbcdeRunnerOptions(args)
+    if (options.runMode != "certification" || !options.evaluateFrozen || options.generateOnly ||
+        options.generationProtocol != "completion-only-v1" || runRoot == "" ||
+        runRoot != Path(options.runsRoot).join(options.runId).toString() ||
+        !ckbAbcdeStrictSha256(finalizerBinaryHash) || !ckbAbcdeStrictSha256(finalizerTreeHash)) {
+        return "recovery_arguments_invalid"
+    }
+    try {
+        let manifest = JsonValue.fromStr(ckbAbcdeReadText(
+            Path(runRoot).join("run-manifest.json").toString())).asObject()
+        if (ckbAbcdeStrictJsonString(manifest, "runId") != options.runId) {
+            return "recovery_run_id_mismatch"
+        }
+    } catch (_: Exception) { return "recovery_manifest_unreadable" }
+    ckbAbcdeFinalizeCompletedRunArtifacts(runRoot, expectedSeal, checkpointRoot,
+        completedEvaluatorBinary, finalizerBinaryHash, finalizerTreeHash)
+}
+
+func ckbAbcdeFinalizeCompletedRunArtifacts(runRoot: String, expectedSeal: String,
+    checkpointRoot: String, completedEvaluatorBinary: String,
+    finalizerBinaryHash: String, finalizerTreeHash: String): String {
+    if (!ckbAbcdeStrictSha256(finalizerBinaryHash) || !ckbAbcdeStrictSha256(finalizerTreeHash)) {
+        return "recovery_finalizer_identity_invalid"
+    }
+    let frozen = ckbAbcdeRecoveryFrozenInputsDiagnostic(runRoot, checkpointRoot, expectedSeal)
+    if (frozen != "ok") { return frozen }
+    let root = Path(runRoot)
+    let staging = root.join(".finalization-staging")
+    let receiptPath = root.join("recovery-provenance.json")
+    if (exists(staging) || exists(receiptPath)) { return "recovery_already_started" }
+    var ownership = ""
+    try {
+        let original = ckbAbcdeReadText(root.join("runner-provenance.json").toString())
+        let previous = JsonValue.fromStr(original).asObject()
+        if (previous.getFields().size != 10 || ckbAbcdeStrictJsonString(previous,
+            "schemaVersion") != "ckb-certification-runner-provenance-v1") {
+            return "recovery_previous_provenance_invalid"
+        }
+        let identity = ckbAbcdeReadText(root.join("evaluation-provenance.json").toString())
+        let evaluation = JsonValue.fromStr(identity).asObject()
+        let binary = ckbReproReadSingleFileNoFollow(completedEvaluatorBinary, 512 * 1024 * 1024)
+        if (!binary[0] || ckbReproBundleHash(binary[1]) !=
+            ckbAbcdeStrictJsonString(evaluation, "evaluatorBinaryHash")) {
+            return "recovery_evaluator_binary_mismatch"
+        }
+        let results = ckbAbcdeReadText(root.join("results.jsonl").toString())
+        let oldResultHash = ckbAbcdeStrictJsonString(previous, "resultManifestHash")
+        let oldBinding = "\"resultManifestHash\":\"${oldResultHash}\""
+        if (original.split(oldBinding).size != 2) { return "recovery_result_binding_invalid" }
+        let candidate = ckbAbcdeResumeRunnerProvenance(original.replace(oldBinding,
+            "\"resultManifestHash\":\"${benchmarkGapSha256(results)}\""), benchmarkGapSha256(identity))
+        let authority = ckbAbcdeReadText(root.join("authority.jsonl").toString())
+        let verified = ckbStrictCertificationGateWithPendingProvenance(runRoot, authority, candidate)
+        let onlyScoreFailure = verified.diagnostics.size == 1 &&
+            verified.diagnostics[0] == "strict_pass_at_1_requirements_not_met"
+        if (verified.total != 164 || verified.artifactManifestHash == "" ||
+            (!verified.ok && !onlyScoreFailure)) { return "recovery_completed_evidence_invalid" }
+        let receipt = "{\"schemaVersion\":\"ckb-completed-run-recovery-v1\"," +
+            "\"generationSealHash\":\"${expectedSeal}\"," +
+            "\"evaluationProvenanceHash\":\"${benchmarkGapSha256(identity)}\"," +
+            "\"previousProvenanceHash\":\"${benchmarkGapSha256(original)}\"," +
+            "\"candidateProvenanceHash\":\"${benchmarkGapSha256(candidate)}\"," +
+            "\"finalizerBinaryHash\":\"${finalizerBinaryHash}\"," +
+            "\"finalizerTreeHash\":\"${finalizerTreeHash}\"}"
+        Directory.create(staging, recursive: false)
+        ownership = ckbReproDirectoryOwnershipIdentity(staging.toString())
+        if (ownership == "") { return "recovery_staging_identity_invalid" }
+        File.writeTo(staging.join("provenance.tmp"), candidate.toArray())
+        File.writeTo(staging.join("receipt.tmp"), receipt.toArray())
+        if (ckbAbcdeReadText(root.join("runner-provenance.json").toString()) != original ||
+            ckbAbcdeReadText(root.join("results.jsonl").toString()) != results ||
+            ckbAbcdeReadText(root.join("evaluation-provenance.json").toString()) != identity) {
+            return "recovery_evidence_changed"
+        }
+        rename(staging.join("receipt.tmp").toString(), to: receiptPath.toString(), overwrite: false)
+        rename(staging.join("provenance.tmp").toString(),
+            to: root.join("runner-provenance.json").toString(), overwrite: true)
+        "ok"
+    } catch (_: Exception) { "recovery_finalization_failed" }
+    finally {
+        _ = ckbReproCleanupOwnedDirectory(staging.toString(), ownership,
+            ["provenance.tmp", "receipt.tmp"])
+    }
+}
+
 func ckbAbcdeEvaluationProvenance(runId: String, runManifestHash: String,
     generationSealHash: String, evaluatorBinaryHash: String,
     evaluatorTreeHash: String): String {

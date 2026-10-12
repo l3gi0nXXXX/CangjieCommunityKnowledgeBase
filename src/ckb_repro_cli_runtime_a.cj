@@ -25,9 +25,13 @@ func executeCkbReproP8AProductionAssembly(args: Array<String>, heap: String,
     CkbReproMainCliResult {
     var evaluatorBinaryHash = ""
     var evaluatorTreeHash = ""
+    var finalizeCheckpointRoot = ""
+    var completedEvaluatorBinary = ""
     if (args.contains("--resume-generation-seal")) {
         let parsed = parseCkbReproVerifyOptions(args)
         if (!parsed.ok) { return ckbP8AMainFailure(parsed.diagnostic, json) }
+        finalizeCheckpointRoot = parsed.options.finalizeCheckpointRoot
+        completedEvaluatorBinary = parsed.options.completedEvaluatorBinary
         try {
             let root = canonicalize(Path(parsed.options.evaluationRepositoryRoot)).toString()
             let critical = parseCkbRunCriticalFilesManifest(File.readFrom(
@@ -52,7 +56,9 @@ func executeCkbReproP8AProductionAssembly(args: Array<String>, heap: String,
         assembly.rebuild, assembly.reference, assembly.environment,
         assembly.runnerInputs, assembly.preflight,
         CkbInProcessReproRunnerInvoker(evaluatorBinaryHash: evaluatorBinaryHash,
-            evaluatorTreeHash: evaluatorTreeHash), assembly.authorityManifestText,
+            evaluatorTreeHash: evaluatorTreeHash,
+            finalizeCheckpointRoot: finalizeCheckpointRoot,
+            completedEvaluatorBinary: completedEvaluatorBinary), assembly.authorityManifestText,
         lifecycle: assembly.lifecycle)
     let result = runCkbReproProductionCertification(args, heap,
         assembly.expected, assembly.hashInputs, probe, assembly.reference,

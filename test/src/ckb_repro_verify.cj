@@ -384,6 +384,8 @@ public class CkbReproVerifyOptions {
     public var runCandidateCommit: String = ""
     public var resumeGenerationSeal: String = ""
     public var evaluationRepositoryRoot: String = ""
+    public var finalizeCheckpointRoot: String = ""
+    public var completedEvaluatorBinary: String = ""
     public var releaseCommit: String = ""
     // There is intentionally no CLI option for a tag in either pre-tag mode.
     public var tag: String = ""
@@ -736,16 +738,30 @@ public interface CkbReproDocumentationOperation {
 public class CkbInProcessReproRunnerInvoker <: CkbReproRunnerInvoker {
     private let evaluatorBinaryHash: String
     private let evaluatorTreeHash: String
-    public init(evaluatorBinaryHash!: String = "", evaluatorTreeHash!: String = "") {
+    private let finalizeCheckpointRoot: String
+    private let completedEvaluatorBinary: String
+    public init(evaluatorBinaryHash!: String = "", evaluatorTreeHash!: String = "",
+        finalizeCheckpointRoot!: String = "", completedEvaluatorBinary!: String = "") {
         this.evaluatorBinaryHash = evaluatorBinaryHash
         this.evaluatorTreeHash = evaluatorTreeHash
+        this.finalizeCheckpointRoot = finalizeCheckpointRoot
+        this.completedEvaluatorBinary = completedEvaluatorBinary
     }
     public func generate(args: Array<String>, runRoot: String):
         (Int64, String) {
+        if (this.finalizeCheckpointRoot != "" || this.completedEvaluatorBinary != "") {
+            return (1, "")
+        }
         runCangjieEvalAbcdeFromP8(args, runRoot, "")
     }
     public func evaluate(args: Array<String>, runRoot: String,
         expectedGenerationSeal: String): Int64 {
+        if (this.finalizeCheckpointRoot != "" || this.completedEvaluatorBinary != "") {
+            let diagnostic = ckbAbcdeFinalizeCompletedRunFromP8(args, runRoot,
+                expectedGenerationSeal, this.finalizeCheckpointRoot,
+                this.completedEvaluatorBinary, this.evaluatorBinaryHash, this.evaluatorTreeHash)
+            return if (diagnostic == "ok") { 0 } else { 1 }
+        }
         runCangjieEvalAbcdeFromP8(
             args, runRoot, expectedGenerationSeal,
             evaluatorBinaryHash: this.evaluatorBinaryHash,
@@ -2127,6 +2143,8 @@ public func parseCkbReproVerifyOptions(args: Array<String>):
                 out.options.runCandidateCommit = value
             case "--resume-generation-seal" => out.options.resumeGenerationSeal = value
             case "--evaluation-repository-root" => out.options.evaluationRepositoryRoot = value
+            case "--finalize-checkpoint-root" => out.options.finalizeCheckpointRoot = value
+            case "--completed-evaluator-binary" => out.options.completedEvaluatorBinary = value
             case "--release-commit" => out.options.releaseCommit = value
             case _ =>
                 out.diagnostic = "verify_argument_unknown"
@@ -2832,6 +2850,13 @@ private func p8ValidateOptions(options: CkbReproVerifyOptions):
     if ((options.resumeGenerationSeal == "") != (options.evaluationRepositoryRoot == "") ||
         (options.evaluationRepositoryRoot != "" && !p8AbsoluteRoot(options.evaluationRepositoryRoot))) {
         return p8Failure("resume_evaluator_identity_required")
+    }
+    if (options.finalizeCheckpointRoot != "" || options.completedEvaluatorBinary != "") {
+        if (options.resumeGenerationSeal == "" ||
+            !p8AbsoluteRoot(options.finalizeCheckpointRoot) ||
+            !p8AbsoluteRoot(options.completedEvaluatorBinary)) {
+            return p8Failure("finalize_recovery_inputs_required")
+        }
     }
     let roots = [options.workRoot, options.runtimeRoot,
         options.qdrantRoot, options.sourceRoot, options.candidateRoot,

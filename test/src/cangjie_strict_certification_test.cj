@@ -4,6 +4,7 @@ import std.collection.ArrayList
 import std.fs.{Directory, File, Path, canonicalize, exists, remove}
 import std.env.getVariable
 import std.time.*
+import std.process.launch
 import std.unittest.*
 import std.unittest.testmacro.*
 import stdx.encoding.json.JsonValue
@@ -208,6 +209,52 @@ public class CangjieStrictCertificationTest {
 
 @Test
 public class CkbP4IntegratedCertificationTest {
+    @TestCase
+    public func r7CompletedRecoveryPublishesValidatedEvidenceWithoutReevaluation(): Unit {
+        let fixture = p4CompletionRun("r7-finalize-completed", "post_token_failure")
+        let runRoot = canonicalize(Path(fixture.root)).toString()
+        let root = Path(runRoot)
+        let checkpoint = "${runRoot}-checkpoint"
+        @Expect(launch("/bin/cp", ["-R", runRoot, checkpoint]).wait(), 0)
+        let seal = ckbAbcdeCreateGenerationSealForTest(checkpoint)
+        @Expect(seal.startsWith("sha256:"), true)
+        File.writeTo(root.join("generation-phase-seal.json"),
+            File.readFrom(Path(checkpoint).join("generation-phase-seal.json")))
+        let binaryPath = "${runRoot}-evaluator"
+        File.writeTo(Path(binaryPath), "isolated-evaluator".toArray())
+        let manifest = JsonValue.fromStr(String.fromUtf8(File.readFrom(
+            root.join("run-manifest.json")))).asObject()
+        let identity = ckbAbcdeEvaluationProvenance(
+            manifest.get("runId").getOrThrow().asString().getValue(),
+            manifest.get("runManifestHash").getOrThrow().asString().getValue(),
+            seal, benchmarkGapSha256("isolated-evaluator"), benchmarkGapSha256("original-tree"))
+        File.writeTo(root.join("evaluation-provenance.json"), identity.toArray())
+        let original = File.readFrom(root.join("runner-provenance.json"))
+        let results = File.readFrom(root.join("results.jsonl"))
+        let finalizer = benchmarkGapSha256("recovery-binary")
+        let tree = benchmarkGapSha256("recovery-tree")
+        File.writeTo(Path(binaryPath), "wrong".toArray())
+        @Expect(ckbAbcdeFinalizeCompletedRunArtifacts(runRoot, seal, checkpoint,
+            binaryPath, finalizer, tree), "recovery_evaluator_binary_mismatch")
+        @Expect(File.readFrom(root.join("runner-provenance.json")), original)
+        @Expect(exists(root.join("recovery-provenance.json")), false)
+        File.writeTo(Path(binaryPath), "isolated-evaluator".toArray())
+        @Expect(ckbAbcdeFinalizeCompletedRunArtifacts(runRoot, seal, checkpoint,
+            binaryPath, finalizer, tree), "ok")
+        @Expect(File.readFrom(root.join("results.jsonl")), results)
+        @Expect(String.fromUtf8(File.readFrom(root.join("evaluation-provenance.json"))), identity)
+        let verified = ckbStrictCertificationGateFromRunRoot(fixture.root, fixture.authority)
+        @Expect(verified.total, 164)
+        @Expect(verified.unitPassAt1, 163)
+        @Expect(verified.ok, false)
+        @Expect(verified.artifactManifestHash != "", true)
+        @Expect(exists(root.join("recovery-provenance.json")), true)
+        let published = File.readFrom(root.join("runner-provenance.json"))
+        @Expect(ckbAbcdeFinalizeCompletedRunArtifacts(runRoot, seal, checkpoint,
+            binaryPath, finalizer, tree) != "ok", true)
+        @Expect(File.readFrom(root.join("runner-provenance.json")), published)
+    }
+
     @TestCase
     public func r7EvaluationIdentityPreservesLongUnicodeAndRejectsInvalidHash(): Unit {
         let text = StringBuilder()
