@@ -210,6 +210,23 @@ public class CangjieStrictCertificationTest {
 @Test
 public class CkbP4IntegratedCertificationTest {
     @TestCase
+    public func r7TerminalTextCarrierUsesCanonicalUniquenessValidation(): Unit {
+        let fixture = p4CompletionRun("r7-terminal-text", "terminal_text")
+        let valid = ckbStrictCertificationGateFromRunRoot(fixture.root, fixture.authority)
+        @Expect(valid.ok, true)
+        @Expect(valid.unitPassAt1, 164)
+        let transcriptPath = Path(fixture.root).join("cases/CJ-HUMANEVAL-000").join(
+            CkbAbcdeGroups.D).join("claude-transcript.jsonl")
+        let original = File.readFrom(transcriptPath)
+        let transcript = String.fromUtf8(original)
+        try {
+            File.writeTo(transcriptPath, (transcript + "\n" + transcript).toArray())
+            @Expect(ckbStrictCertificationGateFromRunRoot(fixture.root, fixture.authority).ok, false)
+            @Expect(ckbAbcdeExtractSingleCompletion(File.readFrom(transcriptPath)).ok, false)
+        } finally { File.writeTo(transcriptPath, original) }
+    }
+
+    @TestCase
     public func r7CompletedRecoveryPublishesValidatedEvidenceWithoutReevaluation(): Unit {
         let fixture = p4CompletionRun("r7-finalize-completed", "post_token_failure")
         let runRoot = canonicalize(Path(fixture.root)).toString()
@@ -668,6 +685,12 @@ private func p4CompletionRun(label:String,mutation:String):P1M00PrivateRunFixtur
     File.writeTo(root.join("run-manifest.json"),manifest.toArray());let out=StringBuilder()
     for(line in oldResults.split("\n")){if(line==""){continue};let row=parseCkbCertificationEvidence(line);let groupRoot=root.join("cases").join(row.caseId).join(row.group);let solution=String.fromUtf8(File.readFrom(groupRoot.join("workspace/src/solution.cj")));let answerHash=benchmarkGapSha256(solution)
         var transcript="{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"modelUsage\":{\"GLM-5.2\":{}},\"structured_output\":{\"solution_cj\":\"${ckbAbcdeJsonEscape(solution)}\"}}"
+        if (mutation == "terminal_text") {
+            let payload = ckbAbcdeJsonEscape("{\"solution_cj\":\"${ckbAbcdeJsonEscape(solution)}\"}")
+            transcript = "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"GLM-5.2\"}\n" +
+                "{\"type\":\"assistant\",\"message\":{\"model\":\"glm-5.2\",\"content\":[{\"type\":\"text\",\"text\":\"${payload}\"}]}}\n" +
+                "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"modelUsage\":{\"GLM-5.2\":{}},\"result\":\"${payload}\"}"
+        }
         if(row.caseId=="CJ-HUMANEVAL-000"&&mutation=="tool_use"){transcript="{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Skill\"}]}}\n${transcript}"}
         if(row.caseId=="CJ-HUMANEVAL-000"&&mutation=="second_answer"){transcript+="\n${transcript}"}
         Directory.create(groupRoot.join("frozen-completion"),recursive:true);File.writeTo(groupRoot.join("frozen-completion/solution.cj"),solution.toArray());File.writeTo(groupRoot.join("claude-transcript.jsonl"),transcript.toArray());File.writeTo(groupRoot.join("claude-transcript.attempt-1.jsonl"),transcript.toArray())

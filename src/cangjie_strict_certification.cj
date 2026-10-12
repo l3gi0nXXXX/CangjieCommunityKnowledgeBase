@@ -386,7 +386,9 @@ private func ckbCertCompletionRunArtifactsDiagnostic(groupRoot:Path,row:CkbCerti
     if(row.schemaVersion=="ckb-humaneval-certification-result-v5"&&ckbS4RulesIdentityDiagnostic(row.rulesHash,row.rulesTreeHash,row.rulesCount)!="ok"){return "rules_identity_invalid"}
     if(row.schemaVersion=="ckb-humaneval-certification-result-v5"&&(row.rulesHash!=rulesHash||row.rulesTreeHash!=rulesTreeHash||row.rulesCount!=rulesCount)){return "run_manifest_rules_binding_mismatch"}
     if(transcript.contains("\"type\":\"tool_use\"")){return "completion_tool_use_forbidden"}
-    if(transcript.split("\"structured_output\"").size!=2){return "completion_not_unique"}
+    // Count completions through the same parser used when freezing the answer.
+    // A valid terminal-text carrier need not contain a structured_output field.
+    if(transcript.split("\"structured_output\"").size>2){return "completion_not_unique"}
     if(transcript.contains("\"type\":\"tool_result\"")||transcript.contains("\"execution_feedback\"")){return "execution_feedback_forbidden"}
     let parsed=ckbAbcdeExtractSingleCompletion(transcript.toArray());if(!parsed.ok){return parsed.diagnostic}
     if(parsed.completionCount!=1||parsed.toolCallCount!=0||parsed.answerHash!=row.answerHash){return "completion_transcript_mismatch"}
