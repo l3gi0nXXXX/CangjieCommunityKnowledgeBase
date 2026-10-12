@@ -231,6 +231,18 @@ public func ckbStrictCertificationGate(resultsText: String, authorityManifestTex
 // Trusted certification is reconstructed from the immutable run directory.
 // The text-only gate remains a parser/unit-test primitive and is not a P8 trust input.
 public func ckbStrictCertificationGateFromRunRoot(runRoot: String, authorityManifestText: String): CkbStrictCertificationGateResult {
+    ckbStrictCertificationGateFromRunRootCore(runRoot, authorityManifestText, None)
+}
+
+// Recovery validates all artifacts before publishing pending provenance.
+// The public trust entry continues to read only persisted provenance.
+func ckbStrictCertificationGateWithPendingProvenance(runRoot: String,
+    authorityManifestText: String, provenance: String): CkbStrictCertificationGateResult {
+    ckbStrictCertificationGateFromRunRootCore(runRoot, authorityManifestText, Some(provenance))
+}
+
+private func ckbStrictCertificationGateFromRunRootCore(runRoot: String,
+    authorityManifestText: String, pendingProvenance: ?String): CkbStrictCertificationGateResult {
     let gate=CkbStrictCertificationGateResult();if(runRoot.trimAscii()==""){gate.fail("run_root_required");return gate};let root=Path(runRoot);let resultsPath=root.join("results.jsonl")
     let results=try{String.fromUtf8(File.readFrom(resultsPath))}catch(_:Exception){gate.fail("run_results_unreadable");return gate}
     let frozenAuthority=try{String.fromUtf8(File.readFrom(root.join("authority.jsonl")))}catch(_:Exception){gate.fail("authority_snapshot_unreadable");return gate}
@@ -247,7 +259,7 @@ public func ckbStrictCertificationGateFromRunRoot(runRoot: String, authorityMani
     let identity=try{String.fromUtf8(File.readFrom(root.join("certification-http-identity.json")))}catch(_:Exception){gate.fail("http_identity_unreadable");return gate}
     let stopped=try{String.fromUtf8(File.readFrom(root.join("certification-http-stopped.json")))}catch(_:Exception){gate.fail("http_stop_unreadable");return gate}
     let runManifest=try{String.fromUtf8(File.readFrom(root.join("run-manifest.json")))}catch(_:Exception){gate.fail("run_manifest_unreadable");return gate}
-    let provenance=try{String.fromUtf8(File.readFrom(root.join("runner-provenance.json")))}catch(_:Exception){gate.fail("runner_provenance_unreadable");return gate}
+    let provenance=try{match(pendingProvenance){case Some(value)=>value case None=>String.fromUtf8(File.readFrom(root.join("runner-provenance.json")))}}catch(_:Exception){gate.fail("runner_provenance_unreadable");return gate}
     var frozenHash="";var providerHash="";var declaredModel="";var declaredFingerprint="";var declaredPreflight="";var declaredRunHash="";var declaredTimeout:Int64=-1;var declaredClaude="";var declaredRunId="";var declaredBinary="";var declaredLaunch="";var declaredCommand="";var declaredProtocol="historical-agentic-v1";var declaredBundle="";var declaredBundleVersion="";var declaredLineage="";var declaredSampling="historical";var declaredRulesHash="";var declaredRulesTreeHash="";var declaredRulesCount:Int64=0
     try{let manifest=JsonValue.fromStr(runManifest).asObject();frozenHash=ckbCertString(manifest,"frozenCandidateManifestHash");providerHash=ckbCertString(manifest,"providerIdentityHash");declaredModel=ckbCertString(manifest,"modelVersion");declaredFingerprint=ckbCertString(manifest,"fingerprint");declaredPreflight=ckbCertString(manifest,"preflightHash");declaredRunHash=ckbCertString(manifest,"runManifestHash");declaredTimeout=ckbCertInt(manifest,"modelTimeoutSeconds");declaredClaude=ckbCertString(manifest,"claudeCodeVersion");declaredRunId=ckbCertString(manifest,"runId");declaredBinary=ckbCertString(manifest,"certificationBinaryHash");declaredLaunch=ckbCertString(manifest,"certificationHttpLaunchSpecHash");declaredCommand=ckbCertString(manifest,"certificationHttpCommandHash");match(manifest.get("generationProtocol")){case Some(value)=>declaredProtocol=value.asString().getValue();if(declaredProtocol!="completion-only-v1"){gate.fail("run_manifest_generation_protocol_invalid");return gate};declaredBundle=ckbCertString(manifest,"skillBundleHash");declaredBundleVersion=ckbCertString(manifest,"skillBundleVersion");declaredLineage=ckbCertString(manifest,"assetLineage");declaredSampling=ckbCertString(manifest,"samplingCapability");match(manifest.get("rulesHash")){case Some(_)=>declaredRulesHash=ckbCertString(manifest,"rulesHash") case None=>()};match(manifest.get("rulesTreeHash")){case Some(_)=>declaredRulesTreeHash=ckbCertString(manifest,"rulesTreeHash") case None=>()};match(manifest.get("rulesCount")){case Some(_)=>declaredRulesCount=ckbCertInt(manifest,"rulesCount") case None=>()} case None=>()}}catch(_:Exception){gate.fail("run_manifest_malformed");return gate}
     var providerModel="";var providerClaude="";try{let object=JsonValue.fromStr(provider).asObject();providerModel=ckbCertString(object,"model");providerClaude=ckbCertString(object,"claudeCodeVersion")}catch(_:Exception){gate.fail("provider_identity_malformed");return gate}

@@ -240,6 +240,23 @@ public class CkbP4IntegratedCertificationTest {
         @Expect(ckbStrictCertificationGateFromRunRoot(fixture.root, fixture.authority).ok, false)
         let upgraded = ckbAbcdeResumeRunnerProvenance(original, benchmarkGapSha256(identity))
         @Expect(upgraded != "", true)
+        let pending = ckbStrictCertificationGateWithPendingProvenance(
+            fixture.root, fixture.authority, upgraded)
+        @Expect(pending.ok, true)
+        @Expect(pending.unitPassAt1, 164)
+        @Expect(String.fromUtf8(File.readFrom(root.join("runner-provenance.json"))), original)
+        @Expect(ckbStrictCertificationGateFromRunRoot(fixture.root, fixture.authority).ok, false)
+        @Expect(ckbStrictCertificationGateWithPendingProvenance(
+            fixture.root, fixture.authority, "{").ok, false)
+        let answerPath = root.join("cases/CJ-HUMANEVAL-000").join(
+            CkbAbcdeGroups.D).join("frozen-completion/solution.cj")
+        let originalAnswer = File.readFrom(answerPath)
+        try {
+            File.writeTo(answerPath, "changed".toArray())
+            @Expect(ckbStrictCertificationGateWithPendingProvenance(
+                fixture.root, fixture.authority, upgraded).ok, false)
+            @Expect(String.fromUtf8(File.readFrom(root.join("runner-provenance.json"))), original)
+        } finally { File.writeTo(answerPath, originalAnswer) }
         File.writeTo(root.join("runner-provenance.json"), upgraded.toArray())
         @Expect(ckbStrictCertificationGateFromRunRoot(fixture.root, fixture.authority).ok, true)
         let projected = projectCkbPublicEvidenceFromRunFiles(
