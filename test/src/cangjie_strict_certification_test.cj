@@ -210,6 +210,29 @@ public class CangjieStrictCertificationTest {
 @Test
 public class CkbP4IntegratedCertificationTest {
     @TestCase
+    public func r7ScaffoldBindingRequiresAuthoritativeTemplateBytes(): Unit {
+        let root = Path(p7EmptyRoot("r7-scaffold-binding"))
+        Directory.create(root.join("src"), recursive: true)
+        let prefix = "package fixture\n// \u{4e2d}\u{6587}\u{1f642}\n"
+        let starter = prefix + "public func solve(): Int64 { 0 }"
+        let answer = "public func solve(): Int64 { 1 }"
+        File.writeTo(root.join("src/solution.cj"), starter.toArray())
+        let expected = cangjieHumanEvalManifestDirectoryHash(root)
+        @Expect(ckbCertCompletionScaffoldHash(root, expected, answer),
+            benchmarkGapSha256(prefix + answer))
+        @Expect(ckbCertCompletionScaffoldHash(root, benchmarkGapSha256("wrong"), answer), "")
+        @Expect(ckbCertCompletionScaffoldHash(root, expected, "invalid"), "")
+        File.writeTo(root.join("extra.txt"), "changed".toArray())
+        @Expect(ckbCertCompletionScaffoldHash(root, expected, answer), "")
+        remove(root.join("extra.txt"))
+        File.writeTo(root.join("src/solution.cj"), "changed".toArray())
+        @Expect(ckbCertCompletionScaffoldHash(root, expected, answer), "")
+        File.writeTo(root.join("src/solution.cj"), [UInt8(0xff), UInt8(0xfe)])
+        @Expect(ckbCertCompletionScaffoldHash(root,
+            cangjieHumanEvalManifestDirectoryHash(root), answer), "")
+    }
+
+    @TestCase
     public func r7TerminalTextCarrierUsesCanonicalUniquenessValidation(): Unit {
         let fixture = p4CompletionRun("r7-terminal-text", "terminal_text")
         let valid = ckbStrictCertificationGateFromRunRoot(fixture.root, fixture.authority)

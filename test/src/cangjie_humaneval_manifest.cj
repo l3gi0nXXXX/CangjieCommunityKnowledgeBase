@@ -88,10 +88,14 @@ public func buildCangjieHumanEvalManifest(datasetRoot: String, outputPath: Strin
             File.writeTo(tmp, rendered.toArray())
             let readback = cangjieHumanEvalManifestReadUtf8(tmp)
             if (!readback[0] || readback[1] != rendered || !parseCangjieHumanEvalAuthorityManifest(readback[1]).ok) {
-                _ = launch("/bin/rm", ["-f", tmp.toString()]).wait(); result.addDiagnostic("manifest_write_verify_failed"); return result
+                _ = launch("/bin/rm", ["-f", tmp.toString()]).wait()
+                result.addDiagnostic("manifest_write_verify_failed")
+                return result
             }
             if (launch("/bin/mv", ["-f", tmp.toString(), target.toString()]).wait() != 0) {
-                _ = launch("/bin/rm", ["-f", tmp.toString()]).wait(); result.addDiagnostic("manifest_atomic_replace_failed"); return result
+                _ = launch("/bin/rm", ["-f", tmp.toString()]).wait()
+                result.addDiagnostic("manifest_atomic_replace_failed")
+                return result
             }
         } catch (_: Exception) {
             result.addDiagnostic("manifest_write_failed")
@@ -101,19 +105,31 @@ public func buildCangjieHumanEvalManifest(datasetRoot: String, outputPath: Strin
 }
 
 public func runCangjieHumanEvalManifestBuild(args: Array<String>): Int64 {
-    var datasetRoot = ""; var outputPath = ""; var i: Int64 = 0
+    var datasetRoot = ""
+    var outputPath = ""
+    var i: Int64 = 0
     while (i < args.size) {
         let arg = args[i]
         if (arg == "cangjie-humaneval-manifest-build") { i += 1; continue }
-        if ((arg == "--dataset-root" || arg == "--output") && i + 1 >= args.size) { println("usage error: missing value for ${arg}"); return 2 }
+        if ((arg == "--dataset-root" || arg == "--output") && i + 1 >= args.size) {
+            println("usage error: missing value for ${arg}"); return 2
+        }
         if (arg == "--dataset-root") { datasetRoot = args[i + 1].trimAscii(); i += 2; continue }
         if (arg == "--output") { outputPath = args[i + 1].trimAscii(); i += 2; continue }
-        println("usage error: unknown cangjie-humaneval-manifest-build argument"); return 2
+        println("usage error: unknown cangjie-humaneval-manifest-build argument")
+        return 2
     }
-    if (datasetRoot == "" || outputPath == "") { println("usage error: cangjie-humaneval-manifest-build requires --dataset-root and --output"); return 2 }
+    if (datasetRoot == "" || outputPath == "") {
+        println("usage error: cangjie-humaneval-manifest-build requires --dataset-root and --output")
+        return 2
+    }
     let result = buildCangjieHumanEvalManifest(datasetRoot, outputPath)
-    if (!result.ok) { println("authority manifest build failed diagnostics=${result.diagnostics.size}"); return 1 }
-    println("authority manifest built rows=${result.rows.size} datasetVersion=${result.datasetVersion}"); 0
+    if (!result.ok) {
+        println("authority manifest build failed diagnostics=${result.diagnostics.size}")
+        return 1
+    }
+    println("authority manifest built rows=${result.rows.size} datasetVersion=${result.datasetVersion}")
+    0
 }
 
 public func validateCangjieHumanEvalManifest(manifest: CangjieHumanEvalManifestResult, datasetRoot: String): CangjieHumanEvalManifestResult {
@@ -293,7 +309,7 @@ private func cangjieHumanEvalAuthorityTags(object: JsonObject, key: String, out:
     }
 }
 
-private func cangjieHumanEvalManifestDirectoryHash(root: Path): String {
+func cangjieHumanEvalManifestDirectoryHash(root: Path): String {
     if (!exists(root)) { return "" }
     let files = ArrayList<String>()
     cangjieHumanEvalManifestCollectFiles(root, "", files)

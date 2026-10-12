@@ -199,7 +199,7 @@ public class CangjieHumanEvalStrictScoreTest {
         @Expect(p1ScoreFileHash("../src/cangjie_eval_knowledge_audit.cj"),
             "sha256:de1ed91483fdda2eade6939208098d6e89f28af4d0eac0527812748f3ad20e73")
         @Expect(p1ScoreFileHash("../src/cangjie_strict_certification.cj"),
-            "sha256:af7a72b07c36c5ff286640ba32f08943e4560dc0de0d7119cd1feade90af307b")
+            "sha256:f3843ff9ca25b2049a2a8c54abfc605db6a819cb07180c94b13cda5092ff3ca8")
     }
 }
 

@@ -309,7 +309,7 @@ private func cangjieHumanEvalAuthorityTags(object: JsonObject, key: String, out:
     }
 }
 
-private func cangjieHumanEvalManifestDirectoryHash(root: Path): String {
+func cangjieHumanEvalManifestDirectoryHash(root: Path): String {
     if (!exists(root)) { return "" }
     let files = ArrayList<String>()
     cangjieHumanEvalManifestCollectFiles(root, "", files)

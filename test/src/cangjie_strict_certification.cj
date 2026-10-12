@@ -391,7 +391,24 @@ private func ckbCertCompletionRunArtifactsDiagnostic(groupRoot:Path,row:CkbCerti
     if(transcript.split("\"structured_output\"").size>2){return "completion_not_unique"}
     if(transcript.contains("\"type\":\"tool_result\"")||transcript.contains("\"execution_feedback\"")){return "execution_feedback_forbidden"}
     let parsed=ckbAbcdeExtractSingleCompletion(transcript.toArray());if(!parsed.ok){return parsed.diagnostic}
-    if(parsed.completionCount!=1||parsed.toolCallCount!=0||parsed.answerHash!=row.answerHash){return "completion_transcript_mismatch"}
+    if(parsed.completionCount!=1||parsed.toolCallCount!=0){return "completion_transcript_mismatch"}
+    if (parsed.answerHash != row.answerHash) {
+        var starterHash = ""
+        try {
+            let authority = parseCangjieHumanEvalAuthorityManifest(String.fromUtf8(
+                File.readFrom(groupRoot.join("../../../authority.jsonl"))))
+            for (entry in authority.rows) {
+                if (entry.caseId == row.caseId && entry.caseHash == row.authorityCaseHash) {
+                    starterHash = entry.starterHash
+                }
+            }
+        } catch (_: Exception) { return "completion_scaffold_authority_unreadable" }
+        let boundHash = ckbCertCompletionScaffoldHash(
+            groupRoot.join("authoritative-workspace"), starterHash, parsed.solutionCj)
+        if (boundHash == "" || boundHash != row.answerHash) {
+            return "completion_scaffold_binding_mismatch"
+        }
+    }
     let frozen=try{String.fromUtf8(File.readFrom(groupRoot.join("frozen-completion/solution.cj")))}catch(_:Exception){return "frozen_completion_unreadable"}
     if(benchmarkGapSha256(frozen)!=row.answerHash){return "frozen_completion_hash_mismatch"}
     let generation=try{String.fromUtf8(File.readFrom(groupRoot.join("generation-evidence.json")))}catch(_:Exception){return "generation_evidence_unreadable"}
@@ -411,6 +428,24 @@ private func ckbCertCompletionRunArtifactsDiagnostic(groupRoot:Path,row:CkbCerti
     }catch(_:Exception){return "completion_artifact_malformed"}
     "ok"
 }
+func ckbCertCompletionScaffoldHash(starterRoot: Path, expectedHash: String,
+    rawCompletion: String): String {
+    if (!ckbCertHash(expectedHash)) { return "" }
+    try {
+        let root = canonicalize(starterRoot)
+        let backend = CkbReproFilesystemBundleReadBackend()
+        for (entry in backend.list(root.toString())) {
+            if (!entry.withinRoot || (entry.kind != "regular" && entry.kind != "directory")) {
+                return ""
+            }
+        }
+        if (cangjieHumanEvalManifestDirectoryHash(root) != expectedHash) { return "" }
+        let starter = String.fromUtf8(File.readFrom(root.join("src/solution.cj")))
+        let bound = ckbAbcdeBindCompletionToScaffold(starter, rawCompletion)
+        if (bound.ok) { bound.answerHash } else { "" }
+    } catch (_: Exception) { "" }
+}
+
 public func ckbStrictCompletionCaseFromRunRootDiagnostic(runRoot:String,row:CkbCertificationCaseEvidence):String{
     if(!["ckb-humaneval-certification-result-v4","ckb-humaneval-certification-result-v5"].contains(row.schemaVersion)){return "historical_agentic_not_strict"}
     let root=Path(runRoot);let groupRoot=root.join("cases").join(row.caseId).join(row.group)
