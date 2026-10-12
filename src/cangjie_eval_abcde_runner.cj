@@ -1546,7 +1546,10 @@ func ckbAbcdeFinalizeCompletedRunArtifacts(runRoot: String, expectedSeal: String
         let onlyScoreFailure = verified.diagnostics.size == 1 &&
             verified.diagnostics[0] == "strict_pass_at_1_requirements_not_met"
         if (verified.total != 164 || verified.artifactManifestHash == "" ||
-            (!verified.ok && !onlyScoreFailure)) { return "recovery_completed_evidence_invalid" }
+            (!verified.ok && !onlyScoreFailure)) {
+            let detail = if (verified.diagnostics.size > 0) { verified.diagnostics[0] } else { "incomplete" }
+            return "recovery_completed_evidence_invalid:${detail}"
+        }
         let receipt = "{\"schemaVersion\":\"ckb-completed-run-recovery-v1\"," +
             "\"generationSealHash\":\"${expectedSeal}\"," +
             "\"evaluationProvenanceHash\":\"${benchmarkGapSha256(identity)}\"," +

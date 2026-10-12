@@ -736,6 +736,7 @@ public interface CkbReproDocumentationOperation {
 }
 
 public class CkbInProcessReproRunnerInvoker <: CkbReproRunnerInvoker {
+    public var recoveryDiagnostic: String = ""
     private let evaluatorBinaryHash: String
     private let evaluatorTreeHash: String
     private let finalizeCheckpointRoot: String
@@ -757,10 +758,10 @@ public class CkbInProcessReproRunnerInvoker <: CkbReproRunnerInvoker {
     public func evaluate(args: Array<String>, runRoot: String,
         expectedGenerationSeal: String): Int64 {
         if (this.finalizeCheckpointRoot != "" || this.completedEvaluatorBinary != "") {
-            let diagnostic = ckbAbcdeFinalizeCompletedRunFromP8(args, runRoot,
+            this.recoveryDiagnostic = ckbAbcdeFinalizeCompletedRunFromP8(args, runRoot,
                 expectedGenerationSeal, this.finalizeCheckpointRoot,
                 this.completedEvaluatorBinary, this.evaluatorBinaryHash, this.evaluatorTreeHash)
-            return if (diagnostic == "ok") { 0 } else { 1 }
+            return if (this.recoveryDiagnostic == "ok") { 0 } else { 1 }
         }
         runCangjieEvalAbcdeFromP8(
             args, runRoot, expectedGenerationSeal,

@@ -52,13 +52,13 @@ func executeCkbReproP8AProductionAssembly(args: Array<String>, heap: String,
         case None => return ckbP8AMainFailure(
             "run_certify_probe_required", json)
     }
+    let invoker = CkbInProcessReproRunnerInvoker(evaluatorBinaryHash: evaluatorBinaryHash,
+        evaluatorTreeHash: evaluatorTreeHash, finalizeCheckpointRoot: finalizeCheckpointRoot,
+        completedEvaluatorBinary: completedEvaluatorBinary)
     let executor = newCkbP8AProductionExecutor(assembly.restore,
         assembly.rebuild, assembly.reference, assembly.environment,
         assembly.runnerInputs, assembly.preflight,
-        CkbInProcessReproRunnerInvoker(evaluatorBinaryHash: evaluatorBinaryHash,
-            evaluatorTreeHash: evaluatorTreeHash,
-            finalizeCheckpointRoot: finalizeCheckpointRoot,
-            completedEvaluatorBinary: completedEvaluatorBinary), assembly.authorityManifestText,
+        invoker, assembly.authorityManifestText,
         lifecycle: assembly.lifecycle)
     let result = runCkbReproProductionCertification(args, heap,
         assembly.expected, assembly.hashInputs, probe, assembly.reference,
@@ -68,14 +68,18 @@ func executeCkbReproP8AProductionAssembly(args: Array<String>, heap: String,
             "${p8AMainSafe(result.diagnostic)}\",\"status\":\"" +
             "${p8AMainSafe(result.target.status)}\",\"strictPassed\":" +
             "${result.run.strictPassed},\"totalCases\":${result.run.totalCases}," +
-            "\"transportUnresolved\":${result.run.transportUnresolved}}"
+            "\"transportUnresolved\":${result.run.transportUnresolved}," +
+            "\"recoveryDiagnostic\":\"${p8AMainSafe(invoker.recoveryDiagnostic)}\"}"
         return CkbReproMainCliResult(true, if (result.ok) { 0 } else { 1 },
             output)
     }
     let output = if (result.ok) {
         "CKB run certification completed. strict pass@1 ${result.run.strictPassed}/${result.run.totalCases}.\n"
     } else {
-        "CKB run certification failed: ${p8AMainSafe(result.diagnostic)}\n"
+        "CKB run certification failed: ${p8AMainSafe(result.diagnostic)}\n" +
+            if (invoker.recoveryDiagnostic == "") { "" } else {
+                "Recovery: ${p8AMainSafe(invoker.recoveryDiagnostic)}\n"
+            }
     }
     CkbReproMainCliResult(true, if (result.ok) { 0 } else { 1 }, output)
 }

@@ -406,6 +406,7 @@ public class CkbReproVerifyTest {
         let invoker = CkbInProcessReproRunnerInvoker(finalizeCheckpointRoot: "/tmp/r7/missing")
         @Expect(invoker.generate([], "/tmp/r7/missing")[0], 1)
         @Expect(invoker.evaluate([], "/tmp/r7/missing", p8Hash("seal")), 1)
+        @Expect(invoker.recoveryDiagnostic, "recovery_arguments_invalid")
         let blocked = executeCkbReproP8AProductionAssembly(resumed.toArray(),
             "4GB", false, CkbReproP8AProductionAssembly())
         @Expect(blocked.exitCode, 2)
