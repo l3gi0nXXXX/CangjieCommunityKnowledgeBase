@@ -1,6 +1,6 @@
-package cangjie_community_knowledge_base_test
+public package cangjie_community_knowledge_base_test
 
-import std.collection.{ArrayList, HashSet}
+import std.collection.{ArrayList, HashMap, HashSet}
 import std.convert.Parsable
 import std.env.getVariable
 import std.fs.{Directory, File, FileInfo, OpenMode, Path, exists, canonicalize, rename, remove}
@@ -1336,6 +1336,58 @@ private func ckbAbcdeVerifyGenerationSeal(runRoot: String,
         body == ckbAbcdeGenerationSealBody(runRoot)
 }
 
+
+// This verifies generation inputs only; completed evaluation evidence is checked separately.
+func ckbAbcdeRecoveryFrozenInputsDiagnostic(runRoot: String,
+    checkpointRoot: String, expectedSeal: String): String {
+    if (!ckbAbcdeVerifyGenerationSeal(checkpointRoot, expectedSeal)) {
+        return "recovery_checkpoint_invalid"
+    }
+    try {
+        let seal = ckbReproReadSingleFileNoFollow(
+            Path(runRoot).join(CKB_ABCDE_GENERATION_SEAL_FILE).toString(), 64 * 1024 * 1024)
+        if (!seal[0] || ckbReproBundleHash(seal[1]) != expectedSeal) {
+            return "recovery_seal_mismatch"
+        }
+        let original = JsonValue.fromStr(String.fromUtf8(seal[1])).asObject()
+        let backend = CkbReproFilesystemBundleReadBackend()
+        let rootIdentity = backend.rootIdentity(runRoot)
+        if (rootIdentity == "") { return "recovery_root_invalid" }
+        let current = HashMap<String, CkbReproBundleReadEntry>()
+        for (entry in backend.list(runRoot)) {
+            if (!entry.withinRoot || entry.identity == "" ||
+                (entry.kind != "regular" && entry.kind != "directory") ||
+                current.contains(entry.relativePath)) { return "recovery_entry_invalid" }
+            current.add(entry.relativePath, entry)
+        }
+        let mutable = HashSet<String>()
+        for (path in ["results.jsonl", "certification-http-owner.json",
+            "certification-http-stopped.json", "certification-http.stdout.log"]) {
+            mutable.add(path)
+        }
+        for (i in 0..164) {
+            let id = if (i < 10) { "00${i}" } else if (i < 100) { "0${i}" } else { "${i}" }
+            for (name in ["case-summary.json", "env-switch-checks.jsonl"]) {
+                mutable.add("cases/CJ-HUMANEVAL-${id}/${name}")
+            }
+        }
+        for (value in original.get("entries").getOrThrow().asArray().getItems()) {
+            let row = value.asObject()
+            let path = row.get("path").getOrThrow().asString().getValue()
+            if (!current.contains(path)) { return "recovery_original_missing" }
+            let entry = current[path]
+            if (entry.kind != "regular") { return "recovery_entry_invalid" }
+            if (mutable.contains(path)) { continue }
+            let hashed = ckbAbcdeHashGenerationEntry(backend, runRoot, entry)
+            if (!hashed[0] || hashed[1] != row.get("size").getOrThrow().asInt().getValue() ||
+                hashed[2] != row.get("sha256").getOrThrow().asString().getValue()) {
+                return "recovery_frozen_input_changed"
+            }
+        }
+        if (backend.rootIdentity(runRoot) != rootIdentity) { return "recovery_root_changed" }
+        "ok"
+    } catch (_: Exception) { "recovery_inputs_unreadable" }
+}
 
 public func ckbAbcdeCreateGenerationSealForTest(runRoot: String): String {
     ckbAbcdeCreateGenerationSeal(runRoot)

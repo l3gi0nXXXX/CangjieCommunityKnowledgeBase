@@ -314,6 +314,46 @@ public class CangjieEvalAbcdeRunnerCompletionTest {
         @Expect(exists(root.join("generation-phase-seal.json")), true)
     }
 
+    @TestCase
+    public func recoveryFrozenInputsRejectDriftWithoutRequiringOriginalResults(): Unit {
+        let stamp = "${DateTime.now().toUnixTimeStamp().toMilliseconds()}"
+        let checkpoint = Path("target/r7-recovery-checkpoint-${stamp}")
+        let evaluated = Path("target/r7-recovery-evaluated-${stamp}")
+        let name = "answer-\u{4e2d}\u{1f642}.cj"
+        let bytes = [UInt8(0xff), UInt8(0xfe), UInt8(0x00)]
+        for (root in [checkpoint, evaluated]) {
+            Directory.create(root, recursive: true)
+            File.writeTo(root.join(name), bytes)
+            File.writeTo(root.join("results.jsonl"), "frozen".toArray())
+        }
+        let originalRoot = canonicalize(checkpoint).toString()
+        let runRoot = canonicalize(evaluated).toString()
+        let seal = ckbAbcdeCreateGenerationSealForTest(originalRoot)
+        let sealBytes = File.readFrom(checkpoint.join("generation-phase-seal.json"))
+        File.writeTo(evaluated.join("generation-phase-seal.json"), sealBytes)
+        @Expect(ckbAbcdeRecoveryFrozenInputsDiagnostic(runRoot, originalRoot, seal), "ok")
+        File.writeTo(evaluated.join("results.jsonl"), "evaluated".toArray())
+        @Expect(ckbAbcdeRecoveryFrozenInputsDiagnostic(runRoot, originalRoot, seal), "ok")
+        File.writeTo(evaluated.join(name), "changed".toArray())
+        @Expect(ckbAbcdeRecoveryFrozenInputsDiagnostic(runRoot, originalRoot, seal),
+            "recovery_frozen_input_changed")
+        remove(evaluated.join(name))
+        @Expect(ckbAbcdeRecoveryFrozenInputsDiagnostic(runRoot, originalRoot, seal),
+            "recovery_original_missing")
+        File.writeTo(evaluated.join(name), bytes)
+        @Expect(launch("/bin/ln", ["-s", name, evaluated.join("linked").toString()]).wait(), 0)
+        @Expect(ckbAbcdeRecoveryFrozenInputsDiagnostic(runRoot, originalRoot, seal),
+            "recovery_entry_invalid")
+        remove(evaluated.join("linked"))
+        File.writeTo(evaluated.join("generation-phase-seal.json"), "{".toArray())
+        @Expect(ckbAbcdeRecoveryFrozenInputsDiagnostic(runRoot, originalRoot, seal),
+            "recovery_seal_mismatch")
+        File.writeTo(evaluated.join("generation-phase-seal.json"), sealBytes)
+        File.writeTo(checkpoint.join(name), "changed".toArray())
+        @Expect(ckbAbcdeRecoveryFrozenInputsDiagnostic(runRoot, originalRoot, seal),
+            "recovery_checkpoint_invalid")
+    }
+
     // P3-BND-01
     @TestCase
     public func completionBoundariesFailClosedWithoutTruncation(): Unit {
