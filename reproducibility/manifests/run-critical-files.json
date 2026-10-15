@@ -15,7 +15,7 @@
     {"path":"src/cangjie_humaneval_plus_authority.cj","status":"present","sha256":"sha256:e60a7ed33b26beaadbfc02c4640fca4344610a97414e558c70fbceb14d1fb3f7"},
     {"path":"src/cangjie_humaneval_strict_score.cj","status":"present","sha256":"sha256:3690b6dd545ed66840eb61ba15ed916bd0fc0a893efd7ccca2c34717291c2bb9"},
     {"path":"src/cangjie_student_agents_rules.cj","status":"present","sha256":"sha256:ca78e1b74e2e864f3b4ebab137b9764dd60058c34346814774faae18f5db21a9"},
-    {"path":"src/cangjie_student_context_bundle.cj","status":"present","sha256":"sha256:8feaa193585668a4e485d32815fb9697875edf6eb185909e5ad36d0ee3a15bc4"},
+    {"path":"src/cangjie_student_context_bundle.cj","status":"present","sha256":"sha256:7ff3f37e13cbb76b44ed93f52b99d75b021e0b3ef66da0be0ac3209af03b355c"},
     {"path":"src/cangjie_student_skill_gate.cj","status":"present","sha256":"sha256:df4d7194996433cb0844e129b18709ccedad8ccc0d93dd14d6e727aa4c5be2a6"},
     {"path":"src/cangjie_teacher_context_candidate_v2.cj","status":"present","sha256":"sha256:58d47fae8ec106e864306a36401224ae810da85592721243101ea9a86bee3f03"},
     {"path":"src/cangjie_first_initialization.cj","status":"present","sha256":"sha256:12090d66f4098539635984fd980a45c860f03281362b3fdfb314a68eb48d711d"},

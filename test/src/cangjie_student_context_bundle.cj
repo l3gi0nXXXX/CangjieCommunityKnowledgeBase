@@ -23,6 +23,7 @@ public class CkbStudentContextBundle {
 }
 public class CkbStudentContextProjection {
     public var ok=false;public var diagnostic="student_context_projection_invalid"
+    // Primary presentation order only; every validated asset remains visible.
     public var ruleId="";public var skillId="";public var ruleScore:Int64=0;public var skillScore:Int64=0
     public var rulesMarkdown="";public var skillsMarkdown="";public init(){}
 }
@@ -111,6 +112,15 @@ public func selectStudentVisibleContextProjection(rulesJson:String,skillsJson:St
     }
     match(selectedRule){case Some(rule)=>out.ruleId=rule.ruleId;out.rulesMarkdown="# Selected Student Rule\n\nSelection: public-task lexical relevance; asset=${rule.ruleId}; score=${ruleScore}.\n"+rule.agentsMarkdown;case None=>out.rulesMarkdown="# Selected Student Rule\n\nNo task-specific Rule matched the public task.\n"}
     match(selectedSkill){case Some(skill)=>out.skillId=skill.id;out.skillsMarkdown="# Selected Student Skill\n\nSelection: public-task lexical relevance; asset=${skill.id}; score=${skillScore}.\n\n"+skill.skillContent;case None=>out.skillsMarkdown="# Selected Student Skill\n\nNo task-specific Skill matched the public task.\n"}
+    let applicability="Lexical ranking controls presentation only. Apply an asset only when its Trigger or Applicability matches the public task. All guidance remains subject to the generation protocol.\n"
+    out.rulesMarkdown+="\n## Frozen rule catalog\n\n${applicability}"
+    for(rule in rules[0]){
+        if(rule.ruleId!=out.ruleId){out.rulesMarkdown+="\n## Available Rule: ${rule.ruleId}\n\n${rule.agentsMarkdown}"}
+    }
+    out.skillsMarkdown+="\n## Frozen skill catalog\n\n${applicability}"
+    for(skill in skills[0]){
+        if(skill.id!=out.skillId){out.skillsMarkdown+="\n## Available Skill: ${skill.id}\n\n${skill.skillContent}"}
+    }
     out.ruleScore=ruleScore;out.skillScore=skillScore;out.ok=true;out.diagnostic="ok";out
 }
 private func ckbContextProjectionScore(query:String,candidate:String):Int64 {

@@ -12,9 +12,71 @@ import stdx.encoding.json.*
 
 @Test
 public class CangjieStudentContextBundleTest {
+    @TestCase
+    public func projectionKeepsLowerRankedContractsAndEnforcesWholePromptBudget(): Unit {
+        let rules=ArrayList<CkbStudentRuleCandidate>()
+        let removal=s3ProjectionRule("list-removal",
+            "Balanced brackets text segments ArrayList indexed removal",
+            "Use for indexed removal on an ArrayList receiver.", "ArrayList removal only.")
+        let runes=s3ProjectionRule("rune-literal", "Rune Unicode character syntax 中文🙂",
+            "Use for String and Rune character processing.", "String and Rune syntax.")
+        let mechanical=s3ProjectionRule("syntax-audit", "Mechanical syntax audit",
+            "Use for every generated declaration.", "Identifier and range checks.")
+        rules.add(removal);rules.add(runes);rules.add(mechanical)
+        let skills=ArrayList<CkbStudentSkillCandidate>()
+        let runeSkill=s3ProjectionSkill("rune-skill","Rune conversion contract",
+            "Use for Unicode text processing.")
+        let rangeSkill=s3ProjectionSkill("range-skill","Half-open range contract",
+            "Use for loop interval boundaries.")
+        skills.add(runeSkill);skills.add(rangeSkill)
+        let ruleBundle=compileStudentRulesBundle("full-guidance-rules",rules)
+        let skillBundle=compileStudentSkillBundle("full-guidance-skills",skills)
+        @Expect(ruleBundle.ok,true);@Expect(skillBundle.ok,true)
+        let tags=ArrayList<String>();tags.add("ArrayList");tags.add("String")
+        let task="Collect balanced brackets into text segments."
+        let signature="public func collect(text: String): ArrayList<String>"
+        let projection=selectStudentVisibleContextProjection(ruleBundle.json,skillBundle.json,
+            task,signature,tags)
+        @Expect(projection.ok,true);@Expect(projection.ruleId,"list-removal")
+        let unrelated=selectStudentVisibleContextProjection(ruleBundle.json,skillBundle.json,
+            "Compute a matrix determinant.","public func matrix(): Int64",ArrayList<String>())
+        for(rule in rules){
+            @Expect(projection.rulesMarkdown.split(rule.body).size,2)
+            @Expect(unrelated.rulesMarkdown.contains(rule.body),true)
+        }
+        for(skill in skills){
+            @Expect(projection.skillsMarkdown.split(skill.procedure).size,2)
+            @Expect(unrelated.skillsMarkdown.contains(skill.procedure),true)
+        }
+        @Expect(projection.rulesMarkdown.contains("中文🙂"),true)
+        let reversed=ArrayList<CkbStudentRuleCandidate>()
+        reversed.add(mechanical);reversed.add(runes);reversed.add(removal)
+        let replay=selectStudentVisibleContextProjection(
+            compileStudentRulesBundle("full-guidance-rules",reversed).json,skillBundle.json,
+            task,signature,tags)
+        @Expect(replay.rulesMarkdown,projection.rulesMarkdown)
+        let assets=CkbS4FrozenContextAssets()
+        assets.protocol="Use one completion without tools."
+        assets.publicTask=task;assets.rules=projection.rulesMarkdown
+        assets.skill=projection.skillsMarkdown;assets.knowledge="Verified public language contracts."
+        assets.providerCapability="fixture"
+        assets.compositeHash=benchmarkGapSha256("context")
+        assets.combinationAuditHash=benchmarkGapSha256("audit")
+        let prompt=renderCkbS4CompletionPrompt(assets)
+        @Expect(prompt!="",true)
+        @Expect(prompt.contains(runes.body),true)
+        for(limit in [prompt.toArray().size,prompt.toArray().size-1]){
+            let evidence="{\"schemaVersion\":\"ckb-provider-prompt-capability-v1\",\"modelVersion\":\"GLM-5.2\",\"maxContextTokens\":${limit+1},\"reservedOutputTokens\":1,\"sourceEvidence\":\"fixture\",\"observedAtUtc\":\"2026-10-15T00:00:00Z\"}"
+            let capability=evidence.replace("}",",\"capabilityHash\":\"${benchmarkGapSha256(evidence)}\"}")
+            let result=parseCkbS4ProviderPromptCapability(capability.toArray(),"GLM-5.2",prompt)
+            @Expect(result.ok,limit==prompt.toArray().size)
+            @Expect(result.diagnostic,if(limit==prompt.toArray().size){"ok"}else{"provider_prompt_budget_exceeded"})
+        }
+    }
+
     // SCSEL-UT-01 / SCSEL-POS-01 / SCSEL-NEG-01
     @TestCase
-    public func studentContextProjectionSelectsOnlyMostRelevantRuleAndSkill(): Unit {
+    public func studentContextProjectionRanksPrimaryAndPreservesFrozenGuidance(): Unit {
         let rules=ArrayList<CkbStudentRuleCandidate>()
         rules.add(s3ProjectionRule("numeric-root", "Finite numeric polynomial root",
             "Use for polynomial root refinement.", "Finite polynomial roots and residuals."))
@@ -36,9 +98,10 @@ public class CangjieStudentContextBundleTest {
             "public func find_zero(xs: ArrayList<Int64>): Float64",tags)
         @Expect(first.ok,true);@Expect(first.ruleId,"numeric-root");@Expect(first.skillId,"numeric-root")
         @Expect(first.rulesMarkdown.contains("Finite numeric polynomial root"),true)
-        @Expect(first.rulesMarkdown.contains("Structured output invocation"),false)
+        @Expect(first.rulesMarkdown.contains("Structured output invocation"),true)
         @Expect(first.skillsMarkdown.contains("Odd-degree polynomial root refinement"),true)
-        @Expect(first.skillsMarkdown.contains("Unicode string reversal"),false)
+        @Expect(first.skillsMarkdown.contains("Unicode string reversal"),true)
+        @Expect(first.rulesMarkdown.contains("Apply an asset only when its Trigger or Applicability matches the public task"),true)
         @Expect(first.rulesMarkdown,replay.rulesMarkdown);@Expect(first.skillsMarkdown,replay.skillsMarkdown)
     }
 
@@ -90,7 +153,7 @@ public class CangjieStudentContextBundleTest {
         @Expect(projection.ok,true)
         @Expect(projection.ruleId,"rune-text")
         @Expect(projection.rulesMarkdown.contains("Rune and Unicode character consistency"),true)
-        @Expect(projection.rulesMarkdown.contains("Finite polynomial root procedure"),false)
+        @Expect(projection.rulesMarkdown.contains("Finite polynomial root procedure"),true)
     }
 
     // RS-POS-01
