@@ -4267,8 +4267,10 @@ private func ckbAbcdeCompilerCountTerminal(lower:String):Bool{
     let parts=lower.split(" ");if(parts.size!=6||parts[2]!="generated,"||parts[5]!="printed."){return false}
     try{
         let generated=Int64.parse(parts[0]);let printed=Int64.parse(parts[3])
-        let word=if(generated==1){"error"}else{"errors"}
-        generated>0&&generated==printed&&parts[1]==word&&parts[4]==word
+        let generatedWord=if(generated==1){"error"}else{"errors"}
+        let printedWord=if(printed==1){"error"}else{"errors"}
+        // cjc caps printed diagnostics (eight by default), not generated errors.
+        generated>=printed&&printed>0&&parts[1]==generatedWord&&parts[4]==printedWord
     }catch(_:Exception){false}
 }
 

@@ -11,6 +11,42 @@ import stdx.encoding.json.*
 
 @Test
 public class CangjieEvalClassifierControlTest {
+    @TestCase
+    public func cappedCompilerDiagnosticsKeepCompileProvenance(): Unit {
+        for (counts in ["26 errors generated, 8 errors printed.",
+            "3 errors generated, 1 error printed.", "1 error generated, 1 error printed."]) {
+            let log = "\u{001b}[31merror\u{001b}[0m: unknown named argument 中文🙂\n" +
+                "==> /private/work/src/solution.cj:9:5:\n${counts}\n" +
+                "Error: failed to compile package `fixture`, return code is 1"
+            let command = CkbAbcdeCommandResult(); command.exitCode = 1; command.stderr = log
+            @Expect(ckbAbcdeSuiteFailureTypeForTest(command, false), "compile_error")
+            @Expect(ckbAbcdeFailureTypeForTest(0, 1, false, "none", log, true), "compile_error")
+            let root = ftFailureRoot("capped-${counts}", "test_failure", "failed", "passed")
+            ftWriteSuite(root, "base", false, 1, false, false, false, "worker_exit_code=1", log)
+            ftWriteSuite(root, "plus", true, 0, false, false, false, "worker_completed", "tests passed")
+            let built = buildCkbCompletionFailureFromArtifacts(root, "CJ-HUMANEVAL-001", "ft-run")
+            @Expect(built[1], "ok")
+            @Expect(built[0].failureKind, "compile_error")
+            @Expect(built[0].failureObservation.contains("unknown named argument 中文🙂"), true)
+            @Expect(built[0].failureObservation.contains("/private/"), false)
+        }
+    }
+
+    @TestCase
+    public func impossibleCompilerDiagnosticCountsStayUnproven(): Unit {
+        for (counts in ["1 error generated, 8 errors printed.",
+            "3 errors generated, 0 errors printed.", "0 errors generated, 1 error printed.",
+            "-1 errors generated, 1 error printed.", "3 error generated, 1 error printed.",
+            "3 errors generated, 1 errors printed."]) {
+            let log = "error: assertion\n==> /private/work/src/solution.cj:3:4:\n${counts}\n" +
+                "Error: failed to compile package `fixture`, return code is 1"
+            let command = CkbAbcdeCommandResult(); command.exitCode = 1; command.stderr = log
+            @Expect(ckbAbcdeSuiteFailureTypeForTest(command, false), "test_failure")
+            @Expect(ckbP5CompilerSummaryFromBytes(log.toArray(), "compile_error"),
+                "compile_error_without_diagnostic")
+        }
+    }
+
     // S1-UT-01
     @TestCase
     public func completionFailureBuildsFromFrozenArtifacts():Unit{
