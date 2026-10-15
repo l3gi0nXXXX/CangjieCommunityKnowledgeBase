@@ -4,11 +4,89 @@ import std.unittest.*
 import std.unittest.testmacro.*
 import std.collection.*
 import std.env.{getVariable, getVariables}
-import std.fs.{Directory, File, OpenMode, Path, exists, canonicalize}
+import std.fs.{Directory, File, OpenMode, Path, exists, canonicalize, remove}
 import std.process.*
 
 @Test
 public class CangjieEvalAbcdeRunnerTest {
+    // R7-TAG-01: identifier fragments are not required collection/Option APIs.
+    @TestCase
+    public func r7Tag01SubstringsDoNotInventKnowledgeRequirements(): Unit {
+        let prompt = "Preserve Unicode mappings with CasingOption.Other; an offset at sunset is something."
+        for (id in ["text-task-alpha", "text-task-beta"]) {
+            let context = r7KnowledgeTagFixture(prompt, "public func convert(value: String): String { value }", id)
+            @Expect(context.expectedKnowledgeTags.size, 1)
+            @Expect(context.expectedKnowledgeTags.contains("String"), true)
+            @Expect(context.expectedKnowledgeTags.contains("HashMap"), false)
+            @Expect(context.expectedKnowledgeTags.contains("HashSet"), false)
+            @Expect(context.expectedKnowledgeTags.contains("Option"), false)
+        }
+    }
+
+    // R7-TAG-02: qualified symbols, generics and punctuation retain stable tags.
+    @TestCase
+    public func r7Tag02CompleteSymbolsKeepStableDeduplicatedTags(): Unit {
+        let prompt = "std.collection.HashMap<String, Int64>; HashSet<Rune>; Array<UInt8>; ArrayList<String>; " +
+            "sort; Float64; Option<String>; Some<String>; None<String>; BigInt; MD5; digest(); value.toHexString(); " +
+            "HashMap HashSet Option ArrayList String"
+        let context = r7KnowledgeTagFixture(prompt, "public func inspect(): Unit {}", "complete-symbols")
+        let expected = ["ArrayList", "String", "HashMap", "HashSet", "sort", "numeric", "Option", "BigInt", "MD5", "digest", "toHexString"]
+        @Expect(context.expectedKnowledgeTags.size, expected.size)
+        for (i in 0..expected.size) { @Expect(context.expectedKnowledgeTags[i], expected[i]) }
+        let runeSpellings = ["Rune", "text.runes()", "text.toRuneArray()"]
+        for (i in 0..runeSpellings.size) {
+            let rune = r7KnowledgeTagFixture(runeSpellings[i], "public func inspect(): Unit {}", "rune-alias-${i}")
+            @Expect(rune.expectedKnowledgeTags.size, 1)
+            @Expect(rune.expectedKnowledgeTags[0], "String")
+        }
+        let generic = r7KnowledgeTagFixture("Array < UInt8 >", "public func inspect(): Unit {}", "spaced-generic")
+        @Expect(generic.expectedKnowledgeTags.size, 2)
+        @Expect(generic.expectedKnowledgeTags[0], "ArrayList")
+        @Expect(generic.expectedKnowledgeTags[1], "numeric")
+    }
+
+    // R7-TAG-03: Rune boundaries, long input and identifier continuations are safe.
+    @TestCase
+    public func r7Tag03UnicodeLongInputAndIdentifierBoundaries(): Unit {
+        let prompt = StringBuilder()
+        for (_ in 0..4096) {
+            prompt.append("中文🙂 mappings CasingOption offset something some_value map2 foo_hashset sortKey digestValue arraylistExtra MyString FloatMaker ")
+        }
+        let context = r7KnowledgeTagFixture(prompt.toString(), "public func convert(value: String): String { value }", "unicode-long")
+        @Expect(context.expectedKnowledgeTags.size, 1)
+        @Expect(context.expectedKnowledgeTags[0], "String")
+        let adjacent = r7KnowledgeTagFixture("中文🙂HashMap<String,UInt8>🙂中文", "public func inspect(): Unit {}", "unicode-adjacent")
+        @Expect(adjacent.expectedKnowledgeTags.size, 3)
+        @Expect(adjacent.expectedKnowledgeTags.contains("HashMap"), true)
+        @Expect(adjacent.expectedKnowledgeTags.contains("String"), true)
+        @Expect(adjacent.expectedKnowledgeTags.contains("numeric"), true)
+        for (kind in ["Int8", "Int16", "Int32", "Int64", "IntNative", "UInt8", "UInt16", "UInt32", "UInt64", "UIntNative", "Float16", "Float32", "Float64"]) {
+            let numeric = r7KnowledgeTagFixture(kind, "public func inspect(): Unit {}", "numeric-${kind}")
+            @Expect(numeric.expectedKnowledgeTags.size, 1)
+            @Expect(numeric.expectedKnowledgeTags[0], "numeric")
+        }
+        let empty = r7KnowledgeTagFixture("opaque", "public func inspect(): Unit {}", "fallback")
+        @Expect(empty.expectedKnowledgeTags.size, 1)
+        @Expect(empty.expectedKnowledgeTags[0], "Cangjie syntax")
+    }
+
+    // R7-TAG-04: tag cleanup preserves public text and existing protocol rejection.
+    @TestCase
+    public func r7Tag04PublicTextAndMalformedCarrierBoundaries(): Unit {
+        let task = "保持中文🙂 mappings CasingOption.Other 与引号\"和反斜线\\  "
+        let signature = "public func convert(value: String): String"
+        let context = r7KnowledgeTagFixture(task + "\n", signature + " { value }", "public-text")
+        @Expect(context.taskText, task)
+        @Expect(context.signature, signature)
+        let rendered = ckbAbcdeRenderTaskContextJson(context)
+        @Expect(rendered.contains("中文🙂"), true)
+        @Expect(rendered.contains("\"expectedKnowledgeTags\":[\"String\"]"), true)
+        @Expect(ckbAbcdeExtractSingleCompletion(("{\"context\":" + rendered).toArray()).diagnostic, "malformed_json")
+        let binary = ArrayList<UInt8>(rendered.toArray())
+        binary.add(UInt8(0xff)); binary.add(UInt8(0xfe))
+        @Expect(ckbAbcdeExtractSingleCompletion(binary.toArray()).diagnostic, "invalid_response_encoding")
+    }
+
     @TestCase
     public func certificationClaudeVersionUsesFrozenSemanticToken(): Unit {
         let root=Path("target/version-probe-${ckbCoreNowMillis()}")
@@ -1564,6 +1642,18 @@ private func r7WriteRepeatedBytes(first: String, second: String, size: Int64): U
 
 private func rbmcpRepeatedText(part: String, count: Int64): String {
     let out = StringBuilder(); for (_ in 0..count) { out.append(part) }; out.toString()
+}
+
+private func r7KnowledgeTagFixture(prompt: String, starter: String, label: String): CkbAbcdeTaskContext {
+    let root = Path("target/r7-knowledge-tags-${label}-${ckbCoreNowMillis()}")
+    Directory.create(root.join("starter/src"), recursive: true)
+    try {
+        File.writeTo(root.join("prompt.md"), prompt.toArray())
+        File.writeTo(root.join("starter/src/solution.cj"), ("package fixture\n" + starter + "\n").toArray())
+        ckbAbcdeBuildTaskContext(root.toString(), label)
+    } finally {
+        remove(root, recursive: true)
+    }
 }
 
 private func rbmcpCanonicalContext(taskText: String, tagsJson: String): String {

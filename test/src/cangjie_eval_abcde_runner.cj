@@ -2217,20 +2217,43 @@ private func ckbAbcdeExtractCangjieSignature(source: String): String {
     ""
 }
 
+private func ckbAbcdeKnowledgeTagTokens(text: String): HashSet<String> {
+    let tokens = HashSet<String>()
+    var token = StringBuilder()
+    var inToken = false
+    for (rune in text.toAsciiLower().runes()) {
+        if ((rune >= r'a' && rune <= r'z') || (rune >= r'0' && rune <= r'9') || rune == r'_') {
+            token.append(rune)
+            inToken = true
+        } else if (inToken) {
+            tokens.add(token.toString())
+            token = StringBuilder()
+            inToken = false
+        }
+    }
+    if (inToken) { tokens.add(token.toString()) }
+    tokens
+}
+
 private func ckbAbcdeInferKnowledgeTags(text: String): ArrayList<String> {
     let tags = ArrayList<String>()
-    let lower = text.toAsciiLower()
-    ckbAbcdeAddTagIf(tags, lower.contains("arraylist") || lower.contains("array<"), "ArrayList")
-    ckbAbcdeAddTagIf(tags, lower.contains("string") || lower.contains("rune"), "String")
-    ckbAbcdeAddTagIf(tags, lower.contains("hashmap") || lower.contains("map"), "HashMap")
-    ckbAbcdeAddTagIf(tags, lower.contains("hashset") || lower.contains("set"), "HashSet")
-    ckbAbcdeAddTagIf(tags, lower.contains("sort"), "sort")
-    ckbAbcdeAddTagIf(tags, lower.contains("int64") || lower.contains("float"), "numeric")
-    ckbAbcdeAddTagIf(tags, lower.contains("option") || lower.contains("none") || lower.contains("some"), "Option")
-    ckbAbcdeAddTagIf(tags, lower.contains("bigint"), "BigInt")
-    ckbAbcdeAddTagIf(tags, lower.contains("md5"), "MD5")
-    ckbAbcdeAddTagIf(tags, lower.contains("digest("), "digest")
-    ckbAbcdeAddTagIf(tags, lower.contains("tohexstring"), "toHexString")
+    // Match complete identifiers: mappings and CasingOption are not HashMap/Option.
+    let tokens = ckbAbcdeKnowledgeTagTokens(text)
+    var numeric = false
+    for (name in ["int8", "int16", "int32", "int64", "intnative", "uint8", "uint16", "uint32", "uint64", "uintnative", "float", "float16", "float32", "float64"]) {
+        if (tokens.contains(name)) { numeric = true; break }
+    }
+    ckbAbcdeAddTagIf(tags, tokens.contains("arraylist") || tokens.contains("array"), "ArrayList")
+    ckbAbcdeAddTagIf(tags, tokens.contains("string") || tokens.contains("rune") || tokens.contains("runes") || tokens.contains("torunearray"), "String")
+    ckbAbcdeAddTagIf(tags, tokens.contains("hashmap"), "HashMap")
+    ckbAbcdeAddTagIf(tags, tokens.contains("hashset"), "HashSet")
+    ckbAbcdeAddTagIf(tags, tokens.contains("sort"), "sort")
+    ckbAbcdeAddTagIf(tags, numeric, "numeric")
+    ckbAbcdeAddTagIf(tags, tokens.contains("option") || tokens.contains("none") || tokens.contains("some"), "Option")
+    ckbAbcdeAddTagIf(tags, tokens.contains("bigint"), "BigInt")
+    ckbAbcdeAddTagIf(tags, tokens.contains("md5"), "MD5")
+    ckbAbcdeAddTagIf(tags, tokens.contains("digest"), "digest")
+    ckbAbcdeAddTagIf(tags, tokens.contains("tohexstring"), "toHexString")
     if (tags.size == 0) {
         tags.add("Cangjie syntax")
     }
