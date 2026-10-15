@@ -2300,6 +2300,79 @@ public func ckbAbcdeKnowledgeCaseForTest(options: CkbAbcdeRunnerOptions, runRoot
         knowledgeExecutor: executor)
 }
 
+// Completion-only models cannot inspect the workspace. Bind every visible source
+// to the public authority before exposing the starter's actual interface.
+public func ckbAbcdeBuildCompletionPublicTask(caseRoot: String, expectedPromptHash: String,
+    expectedStarterHash: String, maxBytes: Int64): (String, String) {
+    if (!ckbAbcdeStrictSha256(expectedPromptHash) || !ckbAbcdeStrictSha256(expectedStarterHash)) {
+        return ("public_task_binding_invalid", "")
+    }
+    if (maxBytes < 1) { return ("public_task_budget_exceeded", "") }
+    try {
+        let root = canonicalize(Path(caseRoot))
+        let starter = root.join("starter")
+        if (canonicalize(starter).toString() != starter.toString()) {
+            return ("public_starter_boundary_invalid", "")
+        }
+        let backend = CkbReproFilesystemBundleReadBackend()
+        let identity = backend.rootIdentity(starter.toString())
+        if (identity == "") { return ("public_starter_boundary_invalid", "") }
+        let files = ArrayList<String>()
+        var totalBytes: Int64 = 0
+        for (entry in backend.list(starter.toString())) {
+            if (!entry.withinRoot || (entry.kind != "regular" && entry.kind != "directory")) {
+                return ("public_starter_boundary_invalid", "")
+            }
+            if (entry.kind == "regular") {
+                if (entry.size < 0 || entry.size > maxBytes - totalBytes) {
+                    return ("public_task_budget_exceeded", "")
+                }
+                totalBytes += entry.size
+                if (entry.relativePath.startsWith("src/") && entry.relativePath.endsWith(".cj")) {
+                    files.add(entry.relativePath)
+                }
+            }
+        }
+        if (!files.contains("src/solution.cj")) { return ("public_starter_source_missing", "") }
+        if (cangjieHumanEvalManifestDirectoryHash(starter) != expectedStarterHash) {
+            return ("public_starter_hash_mismatch", "")
+        }
+        let promptPath = root.join("prompt.md").toString()
+        let promptBytes = ckbReproReadSingleFileNoFollow(promptPath, maxBytes)
+        if (!promptBytes[0]) { return ("public_task_unreadable", "") }
+        let prompt = try { String.fromUtf8(promptBytes[1]) }
+            catch (_: Exception) { return ("invalid_response_encoding", "") }
+        if (ckbReproBundleHash(promptBytes[1]) != expectedPromptHash) {
+            return ("public_task_prompt_hash_mismatch", "")
+        }
+        sort(files)
+        let out = StringBuilder()
+        out.append(prompt)
+        out.append("\n\n## Public starter interface\n\nThe following public starter files remain present during evaluation. Implement the required function in solution.cj, preserving its package, imports and public signature. Use supplied helper types, constructors and functions without redeclaring them in solution_cj.\n")
+        for (relative in files) {
+            let bytes = ckbReproReadSingleFileNoFollow(starter.join(relative).toString(), maxBytes)
+            if (!bytes[0]) { return ("public_task_unreadable", "") }
+            let source = try { String.fromUtf8(bytes[1]) }
+                catch (_: Exception) { return ("invalid_response_encoding", "") }
+            out.append("\n### starter/${relative}\n\n```cangjie\n")
+            out.append(source)
+            out.append("\n```\n")
+            if (out.toString().toArray().size > maxBytes) {
+                return ("public_task_budget_exceeded", "")
+            }
+        }
+        let finalPrompt = ckbReproReadSingleFileNoFollow(promptPath, maxBytes)
+        if (!finalPrompt[0] || ckbReproBundleHash(finalPrompt[1]) != expectedPromptHash) {
+            return ("public_task_prompt_hash_mismatch", "")
+        }
+        if (backend.rootIdentity(starter.toString()) != identity ||
+            cangjieHumanEvalManifestDirectoryHash(starter) != expectedStarterHash) {
+            return ("public_starter_hash_mismatch", "")
+        }
+        ("ok", out.toString())
+    } catch (_: Exception) { ("public_task_unreadable", "") }
+}
+
 private func ckbAbcdeRunCaseGroup(options: CkbAbcdeRunnerOptions, runRoot: String, caseId: String, group: String, previousGroup: String,
     knowledgeExecutor!: (String, String) -> CkbAbcdeCommandResult = ckbAbcdeRunShell): String {
     let completionGeneration=options.generationProtocol=="completion-only-v1"&&
@@ -2373,10 +2446,15 @@ private func ckbAbcdeRunCaseGroup(options: CkbAbcdeRunnerOptions, runRoot: Strin
             if(!loaded.ok){return "{\"caseId\":\"${caseId}\",\"group\":\"${group}\",\"status\":\"failed\",\"diagnostic\":\"${loaded.diagnostic}\"}"}
             completionAssets=loaded.assets
         }else{
+            let publicTask = ckbAbcdeBuildCompletionPublicTask(caseSrc,
+                taskContext.promptHash, taskContext.starterHash, options.effectivePromptByteBudget)
+            if (publicTask[0] != "ok") {
+                return "{\"caseId\":\"${caseId}\",\"group\":\"${group}\",\"status\":\"failed\",\"diagnostic\":\"${publicTask[0]}\"}"
+            }
             let responseBytes=try{File.readFrom(Path(groupRoot).join("mcp-http-tool-call-response.json"))}catch(_:Exception){Array<UInt8>()};let adapted=parseCompletionMcpHttpBody(responseBytes,"auto","3",benchmarkGapSha256(taskContextJson),options.knowledgeVersion);let normalized=normalizeCompletionMcpToolResponse(adapted);let pack=try{String.fromUtf8(normalized)}catch(_:Exception){""}
             if(!adapted.ok||pack==""){return "{\"caseId\":\"${caseId}\",\"group\":\"${group}\",\"status\":\"failed\",\"diagnostic\":\"${adapted.diagnostic}\"}"}
             let studentContext=readStudentContextBundleV2(options.studentContextRoot);if(!studentContext.ok){return "{\"caseId\":\"${caseId}\",\"group\":\"${group}\",\"status\":\"failed\",\"diagnostic\":\"student_context_projection_invalid\"}"};let projection=selectStudentVisibleContextProjection(studentContext.rulesJson,studentContext.skillsJson,taskContext.taskText,taskContext.signature,taskContext.expectedKnowledgeTags);if(!projection.ok){return "{\"caseId\":\"${caseId}\",\"group\":\"${group}\",\"status\":\"failed\",\"diagnostic\":\"${projection.diagnostic}\"}"}
-            completionAssets.protocol="Use exactly one completion. Do not call tools or execute commands. Return one compact raw JSON object with only solution_cj and no prose, Markdown, or code fence. Encode source line breaks inside the JSON string as \\n. The decoded solution_cj value must begin directly with the required public func declaration, or begin with package when returning a complete source file.\n";completionAssets.rules=projection.rulesMarkdown;completionAssets.skill=projection.skillsMarkdown;completionAssets.knowledge=pack;completionAssets.providerCapability=ckbAbcdeReadText(options.providerPromptCapabilityPath);completionAssets.publicTask=ckbAbcdeReadText("${caseSrc}/prompt.md");completionAssets.compositeHash=options.studentContextCompositeHash;completionAssets.combinationAuditHash=options.combinationAuditHash
+            completionAssets.protocol="Use exactly one completion. Do not call tools or execute commands. Return one compact raw JSON object with only solution_cj and no prose, Markdown, or code fence. Encode source line breaks inside the JSON string as \\n. The decoded solution_cj value must begin directly with the required public func declaration, or begin with package when returning a complete source file.\n";completionAssets.protocol+=ckbS4PublicStarterProtocolV1();completionAssets.rules=projection.rulesMarkdown;completionAssets.skill=projection.skillsMarkdown;completionAssets.knowledge=pack;completionAssets.providerCapability=ckbAbcdeReadText(options.providerPromptCapabilityPath);completionAssets.publicTask=publicTask[1];completionAssets.compositeHash=options.studentContextCompositeHash;completionAssets.combinationAuditHash=options.combinationAuditHash
             let freezeDiagnostic=ckbAbcdeFreezeS4CaseAssets(groupRoot,completionAssets,true);if(freezeDiagnostic!="ok"){return "{\"caseId\":\"${caseId}\",\"group\":\"${group}\",\"status\":\"failed\",\"diagnostic\":\"${freezeDiagnostic}\"}"};let contextEvidence=ckbAbcdeCompletionContextEvidence(completionAssets);if(contextEvidence==""||ckbS4FrozenContextEvidenceDiagnostic(completionAssets,contextEvidence)!="ok"){return "{\"caseId\":\"${caseId}\",\"group\":\"${group}\",\"status\":\"failed\",\"diagnostic\":\"completion_context_binding_mismatch\"}"};ckbAbcdeWriteText("${groupRoot}/completion-context-evidence.json",contextEvidence+"\n")
         }
         contextText=ckbAbcdeCompletionContextEvidence(completionAssets)

@@ -8,6 +8,43 @@ import std.unittest.testmacro.*
 
 @Test
 public class CkbCertificationS4ContractTest {
+    // R7-ABI-04: versioned public interfaces permit actual library conversion members.
+    @TestCase
+    public func r7Abi04VersionedPublicInterfaceKeepsDeclaredLibraryMembers(): Unit {
+        let assets = s4PromptSalienceAssets("Use the supplied Decimal conversion member. 中文🙂")
+        let historical = renderCkbS4CompletionPrompt(assets)
+        // Golden bytes derived from the unchanged renderer at acf3299.
+        @Expect(benchmarkGapSha256(historical),
+            "sha256:47ff0c7e569e274d5dde87a5182f67a9a19adbaa5f077ad426ca8327f72303f9")
+        assets.protocol += "Public starter interface contract: authority-bound-v1.\n"
+        let current = renderCkbS4CompletionPrompt(assets)
+        @Expect(current.contains("documented constructor syntax `Float64(value)`"), true)
+        @Expect(current.contains("Library conversion members are permitted only when declared"), true)
+        @Expect(current.contains("`.toFloat64()` is not a Cangjie numeric conversion API"), false)
+        @Expect(current.contains("Do not call tools or execute commands"), true)
+        @Expect(current.contains("exactly one approximate-candidate selection pass"), true)
+        @Expect(current.endsWith("Submit exactly one completion.\n"), true)
+        assets.protocol = assets.protocol.replace("Public starter interface contract: authority-bound-v1.\n", "")
+        @Expect(renderCkbS4CompletionPrompt(assets), historical)
+        @Expect(historical.contains("`.toFloat64()` is not a Cangjie numeric conversion API"), true)
+        let root = Path("target/r7-abi-frozen-${ckbCoreNowMillis()}")
+        Directory.create(root, recursive: true)
+        try {
+            for (version in ["legacy", "authority-bound-v1"]) {
+                let group = root.join(version)
+                Directory.create(group, recursive: true)
+                if (version == "authority-bound-v1") { assets.protocol += ckbS4PublicStarterProtocolV1() }
+                @Expect(ckbAbcdeFreezeS4CaseAssets(group.toString(), assets, true), "ok")
+                File.writeTo(group.join("completion-context-evidence.json"),
+                    (ckbAbcdeCompletionContextEvidence(assets) + "\n").toArray())
+                let loaded = ckbAbcdeLoadFrozenS4CaseContext(group.toString(),
+                    assets.compositeHash, assets.combinationAuditHash)
+                @Expect(loaded.ok, true)
+                @Expect(renderCkbS4CompletionPrompt(loaded.assets), renderCkbS4CompletionPrompt(assets))
+            }
+        } finally { remove(root, recursive: true) }
+    }
+
     @TestCase
     public func psUt01PublicTaskPrecedesFrozenGuidanceAndChecklistClosesPrompt(): Unit {
         let assets = s4PromptSalienceAssets("Implement the public function.")

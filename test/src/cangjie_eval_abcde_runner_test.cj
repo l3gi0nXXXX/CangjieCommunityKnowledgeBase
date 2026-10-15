@@ -9,6 +9,123 @@ import std.process.*
 
 @Test
 public class CangjieEvalAbcdeRunnerTest {
+    @TestCase
+    public func r7Abi01PublicHelpersImportsAndUnicodeAreBoundAndOrdered(): Unit {
+        for (label in ["interface-alpha", "interface-beta"]) {
+            let root = r7PublicStarterFixture(label)
+            try {
+                let result = r7ReadPublicStarter(root, 188416)
+                @Expect(result[0], "ok")
+                @Expect(result[1].startsWith(r7PublicStarterPrompt()), true)
+                @Expect(result[1].contains(r7PublicStarterHelper()), true)
+                @Expect(result[1].contains("public init() {}"), true)
+                @Expect(result[1].contains("public func makeValue(): SharedValue"), true)
+                @Expect(result[1].contains("import std.collection.*"), true)
+                @Expect(result[1].contains("without redeclaring them in solution_cj"), true)
+                @Expect(result[1].contains("public func nestedValue(): Int64 { 7 }"), true)
+                @Expect(result[1].indexOf("### starter/src/a_support.cj").getOrThrow() <
+                    result[1].indexOf("### starter/src/solution.cj").getOrThrow(), true)
+                @Expect(r7ReadPublicStarter(root, 188416)[1], result[1])
+                @Expect(result[1].contains("中文🙂"), true)
+            } finally { remove(root, recursive: true) }
+        }
+    }
+
+    @TestCase
+    public func r7Abi02PrivateTreesAndSymlinksNeverBecomePublicInput(): Unit {
+        let root = r7PublicStarterFixture("source-boundary")
+        try {
+            for (folder in ["tests", "tests-plus", "translation", "starter/notes"]) {
+                Directory.create(root.join(folder), recursive: true)
+                File.writeTo(root.join("${folder}/private.cj"), "PRIVATE_FIXTURE_MARKER".toArray())
+            }
+            let accepted = r7ReadPublicStarter(root, 188416)
+            @Expect(accepted[0], "ok")
+            @Expect(accepted[1].contains("PRIVATE_FIXTURE_MARKER"), false)
+            let starterHash = cangjieHumanEvalManifestDirectoryHash(root.join("starter"))
+            for (target in [root.join("tests/private.cj"), root.join("tests")]) {
+                let link = root.join("starter/src/external.cj")
+                @Expect(launch("/bin/ln", ["-s", target.toString(), link.toString()]).wait(), 0)
+                let rejected = ckbAbcdeBuildCompletionPublicTask(root.toString(),
+                    ckbReproBundleHash(r7PublicStarterPrompt().toArray()), starterHash, 188416)
+                @Expect(rejected[0], "public_starter_boundary_invalid")
+                @Expect(rejected[1], "")
+                remove(link)
+            }
+            remove(root.join("starter"), recursive: true)
+            @Expect(launch("/bin/ln", ["-s", root.join("tests").toString(), root.join("starter").toString()]).wait(), 0)
+            let rootLink = ckbAbcdeBuildCompletionPublicTask(root.toString(),
+                ckbReproBundleHash(r7PublicStarterPrompt().toArray()),
+                ckbReproBundleHash("fixture".toArray()), 188416)
+            @Expect(rootLink[0], "public_starter_boundary_invalid")
+            @Expect(rootLink[1], "")
+        } finally { remove(root, recursive: true) }
+    }
+
+    @TestCase
+    public func r7Abi03BindingEncodingAndByteBudgetFailClosed(): Unit {
+        let root = r7PublicStarterFixture("encoding-budget")
+        try {
+            let promptHash = ckbReproBundleHash(r7PublicStarterPrompt().toArray())
+            let starterHash = cangjieHumanEvalManifestDirectoryHash(root.join("starter"))
+            @Expect(ckbAbcdeBuildCompletionPublicTask(root.toString(), "", starterHash, 188416)[0], "public_task_binding_invalid")
+            @Expect(ckbAbcdeBuildCompletionPublicTask(root.toString(), promptHash, "bad", 188416)[1], "")
+            @Expect(r7ReadPublicStarter(root, 0)[0], "public_task_budget_exceeded")
+            let accepted = r7ReadPublicStarter(root, 188416)
+            let exact = accepted[1].toArray().size
+            @Expect(r7ReadPublicStarter(root, exact)[0], "ok")
+            @Expect(r7ReadPublicStarter(root, exact - 1)[0], "public_task_budget_exceeded")
+            @Expect(r7ReadPublicStarter(root, exact - 1)[1], "")
+            File.writeTo(root.join("prompt.md"), "changed 中文🙂".toArray())
+            @Expect(ckbAbcdeBuildCompletionPublicTask(root.toString(), promptHash, starterHash, 188416)[0], "public_task_prompt_hash_mismatch")
+            File.writeTo(root.join("prompt.md"), [UInt8(0xff), UInt8(0xfe)])
+            @Expect(ckbAbcdeBuildCompletionPublicTask(root.toString(), promptHash, starterHash, 188416)[0], "invalid_response_encoding")
+            File.writeTo(root.join("prompt.md"), r7PublicStarterPrompt().toArray())
+            let helper = root.join("starter/src/a_support.cj")
+            File.writeTo(helper, "changed helper".toArray())
+            @Expect(ckbAbcdeBuildCompletionPublicTask(root.toString(), promptHash, starterHash, 188416)[0], "public_starter_hash_mismatch")
+            File.writeTo(helper, [UInt8(0xff), UInt8(0xfe)])
+            @Expect(r7ReadPublicStarter(root, 188416)[0], "invalid_response_encoding")
+            let long = StringBuilder()
+            for (_ in 0..4096) { long.append("// 中文🙂\n") }
+            File.writeTo(helper, (r7PublicStarterHelper() + long.toString()).toArray())
+            let longResult = r7ReadPublicStarter(root, 188416)
+            @Expect(longResult[0], "ok")
+            @Expect(longResult[1].contains(long.toString()), true)
+            @Expect(ckbAbcdeExtractSingleCompletion("{\"solution_cj\":".toArray()).diagnostic, "malformed_json")
+        } finally { remove(root, recursive: true) }
+    }
+
+    @TestCase
+    public func r7Abi05ProductionRejectsUnboundStarterBeforeModelCall(): Unit {
+        let root = r7PublicStarterFixture("production-boundary")
+        try {
+            let options = CkbAbcdeRunnerOptions()
+            options.datasetRoot = root.parent.toString()
+            options.runMode = "certification"
+            options.generationProtocol = "completion-only-v1"
+            options.effectivePromptByteBudget = 188416
+            options.ckbConfig = root.join("fixture.conf").toString()
+            File.writeTo(Path(options.ckbConfig), "embedding.timeoutMillis=1000\nembedding.retryCount=0\n".toArray())
+            let runRoot = root.join("run").toString()
+            let groupRoot = "${runRoot}/cases/${root.fileName}/${CkbAbcdeGroups.D}"
+            let calls = ArrayList<String>()
+            let result = ckbAbcdeKnowledgeCaseForTest(options, runRoot, root.fileName,
+                {_: String, _: String =>
+                    calls.add("knowledge")
+                    File.writeTo(Path("${groupRoot}/mcp-http-tool-call.exit"), "0".toArray())
+                    File.writeTo(Path("${groupRoot}/mcp-http-tool-call-response.json"), "{}".toArray())
+                    let response = CkbAbcdeCommandResult()
+                    response.exitCode = 0
+                    response
+                })
+            @Expect(calls.size, 1)
+            @Expect(result.contains("public_task_binding_invalid"), true)
+            @Expect(exists(Path("${groupRoot}/claude-transcript.jsonl")), false)
+            @Expect(exists(Path("${groupRoot}/public-task.md")), false)
+        } finally { remove(root, recursive: true) }
+    }
+
     // R7-TAG-01: identifier fragments are not required collection/Option APIs.
     @TestCase
     public func r7Tag01SubstringsDoNotInventKnowledgeRequirements(): Unit {
@@ -1622,6 +1739,32 @@ public class CangjieEvalAbcdeRunnerTest {
         let evidence = ckbAbcdeTaskKnowledgeEvidenceForTest(CkbAbcdeGroups.C, rbmcpTranscript("{}", receipt, "call-v3"), context)
         @Expect(evidence.valid, true); @Expect(evidence.diagnostic, "ok"); @Expect(evidence.evidenceHash, "h342434")
     }
+}
+
+private func r7PublicStarterPrompt(): String { "Implement the public function. 保持中文🙂\n" }
+
+private func r7PublicStarterHelper(): String {
+    "package public_fixture\npublic class SharedValue {\n    public var text: String = \"中文🙂\"\n    public init() {}\n}\npublic func makeValue(): SharedValue { SharedValue() }\n"
+}
+
+private func r7PublicStarterFixture(label: String): Path {
+    let input = Path("target/r7-public-starter-${label}-${ckbCoreNowMillis()}")
+    Directory.create(input.join("starter/src"), recursive: true)
+    let root = canonicalize(input)
+    File.writeTo(root.join("prompt.md"), r7PublicStarterPrompt().toArray())
+    File.writeTo(root.join("starter/src/a_support.cj"), r7PublicStarterHelper().toArray())
+    File.writeTo(root.join("starter/src/solution.cj"),
+        "package public_fixture\nimport std.collection.*\npublic func inspect(value: SharedValue): SharedValue { value }\n".toArray())
+    Directory.create(root.join("starter/src/nested"), recursive: true)
+    File.writeTo(root.join("starter/src/nested/z.cj"),
+        "package public_fixture.nested\npublic func nestedValue(): Int64 { 7 }\n".toArray())
+    root
+}
+
+private func r7ReadPublicStarter(root: Path, maxBytes: Int64): (String, String) {
+    ckbAbcdeBuildCompletionPublicTask(root.toString(),
+        ckbReproBundleHash(r7PublicStarterPrompt().toArray()),
+        cangjieHumanEvalManifestDirectoryHash(root.join("starter")), maxBytes)
 }
 
 private func r7WriteRepeatedBytes(first: String, second: String, size: Int64): Unit {
