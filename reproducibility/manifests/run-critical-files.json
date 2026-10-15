@@ -65,6 +65,6 @@
     {"path":"src/ckb_repro_bundle.cj","status":"present","sha256":"sha256:694c5ddb4abe4f5dd1280c19315e0b1cfbfd641e29836811af5f1b313ac49b89"},
     {"path":"src/ckb_repro_authority_bundle.cj","status":"present","sha256":"sha256:c216e773e6b8b36095c6e3adfaec561dfd2dc7668564b71d845d93d8d269131e"},
     {"path":"src/ckb_repro_environment.cj","status":"present","sha256":"sha256:208c7142604af4a87b71c592e55566c681b10050db0eaf2d451209878a386b9f"},
-    {"path":"src/ckb_repro_verify.cj","status":"present","sha256":"sha256:74b0654f83b19733c2192947734feff69e49751bcfcb08d5678c34ac825133c6"}
+    {"path":"src/ckb_repro_verify.cj","status":"present","sha256":"sha256:c4d1bf551e4bcecc666068999f8d09aa5cd4e67ae11dd352d40112791cbb1bf9"}
   ]
 }

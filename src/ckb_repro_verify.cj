@@ -2513,8 +2513,9 @@ public func runCkbPortableReferenceHumanEval(
 func bindCkbReproExecutionReference(template: CkbReproReferenceManifest,
     lock: CkbReproEnvironmentLock, inputs: CkbReproRunnerInputs):
     (CkbReproContractResult, CkbReproReferenceManifest) {
+    let claudeVersion = lock.claudeCodeVersion.trimAscii()
     if (!validateCkbReproReferenceManifest(template).ok ||
-        inputs.runId == "" || lock.claudeCodeVersion == "" ||
+        inputs.runId == "" || claudeVersion == "" ||
         inputs.knowledgeVersion != template.knowledgeVersion ||
         inputs.providerIdentityHash != template.providerFingerprint ||
         lock.datasetVersion != template.datasetVersion ||
@@ -2525,7 +2526,8 @@ func bindCkbReproExecutionReference(template: CkbReproReferenceManifest,
     }
     let execution = p8CopyReferenceManifest(template)
     execution.runId = inputs.runId
-    execution.claudeCodeVersion = lock.claudeCodeVersion
+    // Match the runner's version token while retaining the signed CLI banner.
+    execution.claudeCodeVersion = claudeVersion.split(" ")[0]
     (validateCkbReproReferenceManifest(execution), execution)
 }
 

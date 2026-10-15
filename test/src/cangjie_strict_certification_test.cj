@@ -213,8 +213,9 @@ public class CkbP4IntegratedCertificationTest {
     public func r7ExecutionReferenceBindsCurrentIdentityWithoutChangingHistory(): Unit {
         let fixture = p4CompletionRun("execution-reference-中文🙂", "post_token_failure")
         let current = p4Reference(fixture)
+        let executionVersion = current.claudeCodeVersion
         let lock = CkbReproEnvironmentLock()
-        lock.claudeCodeVersion = current.claudeCodeVersion
+        lock.claudeCodeVersion = "${executionVersion} (Claude Code)"
         lock.datasetVersion = current.datasetVersion
         lock.glmModel = current.model
         lock.experimentGroup = current.experimentGroup
@@ -230,7 +231,8 @@ public class CkbP4IntegratedCertificationTest {
         let bound = bindCkbReproExecutionReference(current, lock, inputs)
         @Expect(bound[0].ok, true)
         @Expect(bound[1].runId, inputs.runId)
-        @Expect(bound[1].claudeCodeVersion, lock.claudeCodeVersion)
+        @Expect(bound[1].claudeCodeVersion, executionVersion)
+        @Expect(lock.claudeCodeVersion, "${executionVersion} (Claude Code)")
         @Expect(renderCkbReproReferenceManifest(current), historical)
         let inspected = inspector.inspect(canonicalize(Path(fixture.root)).toString(), fixture.authority, bound[1])
         @Expect(inspected.ok, true)
@@ -241,11 +243,11 @@ public class CkbP4IntegratedCertificationTest {
             current.runnerCommit, current.certifiedRunInputHash, current.runCriticalTreeHash)
         @Expect(written[0].ok, true)
         @Expect(written[1].runId, inputs.runId)
-        @Expect(written[1].claudeCodeVersion, lock.claudeCodeVersion)
+        @Expect(written[1].claudeCodeVersion, executionVersion)
         @Expect(written[1].strictPassed, 163)
         @Expect(renderCkbReproReferenceManifest(current), historical)
 
-        for (field in ["provider", "knowledge", "dataset", "model", "group", "run", "claude"]) {
+        for (field in ["provider", "knowledge", "dataset", "model", "group", "run", "claude", "blank-claude"]) {
             let wrongInputs = CkbReproRunnerInputs()
             wrongInputs.runId = inputs.runId
             wrongInputs.knowledgeVersion = inputs.knowledgeVersion
@@ -262,10 +264,13 @@ public class CkbP4IntegratedCertificationTest {
                 case "model" => wrongLock.glmModel = "wrong"
                 case "group" => wrongLock.experimentGroup = "wrong"
                 case "run" => wrongInputs.runId = ""
-                case _ => wrongLock.claudeCodeVersion = ""
+                case "claude" => wrongLock.claudeCodeVersion = ""
+                case _ => wrongLock.claudeCodeVersion = " \t "
             }
             @Expect(bindCkbReproExecutionReference(current, wrongLock, wrongInputs)[0].ok, false)
         }
+        lock.claudeCodeVersion = "2.1.221 (Claude Code)"
+        @Expect(bindCkbReproExecutionReference(current, lock, inputs)[1].claudeCodeVersion, "2.1.221")
         lock.claudeCodeVersion = "wrong-current-version"
         let wrongVersion = bindCkbReproExecutionReference(current, lock, inputs)
         @Expect(wrongVersion[0].ok, true)
