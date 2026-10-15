@@ -210,6 +210,93 @@ public class CangjieStrictCertificationTest {
 @Test
 public class CkbP4IntegratedCertificationTest {
     @TestCase
+    public func r7ExecutionReferenceBindsCurrentIdentityWithoutChangingHistory(): Unit {
+        let fixture = p4CompletionRun("execution-reference-中文🙂", "post_token_failure")
+        let current = p4Reference(fixture)
+        let lock = CkbReproEnvironmentLock()
+        lock.claudeCodeVersion = current.claudeCodeVersion
+        lock.datasetVersion = current.datasetVersion
+        lock.glmModel = current.model
+        lock.experimentGroup = current.experimentGroup
+        let inputs = CkbReproRunnerInputs()
+        inputs.runId = current.runId
+        inputs.knowledgeVersion = current.knowledgeVersion
+        inputs.providerIdentityHash = current.providerFingerprint
+        current.runId = "historical-reference-中文🙂"
+        current.claudeCodeVersion = "historical-claude"
+        let historical = renderCkbReproReferenceManifest(current)
+        let inspector = CkbP8ProductionReferenceRunInspector()
+        @Expect(inspector.inspect(canonicalize(Path(fixture.root)).toString(), fixture.authority, current).ok, false)
+        let bound = bindCkbReproExecutionReference(current, lock, inputs)
+        @Expect(bound[0].ok, true)
+        @Expect(bound[1].runId, inputs.runId)
+        @Expect(bound[1].claudeCodeVersion, lock.claudeCodeVersion)
+        @Expect(renderCkbReproReferenceManifest(current), historical)
+        let inspected = inspector.inspect(canonicalize(Path(fixture.root)).toString(), fixture.authority, bound[1])
+        @Expect(inspected.ok, true)
+        @Expect(inspected.totalCases, 164)
+        @Expect(inspected.strictPassed, 163)
+        @Expect(inspected.businessFailed, 1)
+        let written = writeCkbPortableReferenceManifest(bound[1], inspected,
+            current.runnerCommit, current.certifiedRunInputHash, current.runCriticalTreeHash)
+        @Expect(written[0].ok, true)
+        @Expect(written[1].runId, inputs.runId)
+        @Expect(written[1].claudeCodeVersion, lock.claudeCodeVersion)
+        @Expect(written[1].strictPassed, 163)
+        @Expect(renderCkbReproReferenceManifest(current), historical)
+
+        for (field in ["provider", "knowledge", "dataset", "model", "group", "run", "claude"]) {
+            let wrongInputs = CkbReproRunnerInputs()
+            wrongInputs.runId = inputs.runId
+            wrongInputs.knowledgeVersion = inputs.knowledgeVersion
+            wrongInputs.providerIdentityHash = inputs.providerIdentityHash
+            let wrongLock = CkbReproEnvironmentLock()
+            wrongLock.claudeCodeVersion = lock.claudeCodeVersion
+            wrongLock.datasetVersion = lock.datasetVersion
+            wrongLock.glmModel = lock.glmModel
+            wrongLock.experimentGroup = lock.experimentGroup
+            match (field) {
+                case "provider" => wrongInputs.providerIdentityHash = benchmarkGapSha256("wrong")
+                case "knowledge" => wrongInputs.knowledgeVersion = "wrong"
+                case "dataset" => wrongLock.datasetVersion = "wrong"
+                case "model" => wrongLock.glmModel = "wrong"
+                case "group" => wrongLock.experimentGroup = "wrong"
+                case "run" => wrongInputs.runId = ""
+                case _ => wrongLock.claudeCodeVersion = ""
+            }
+            @Expect(bindCkbReproExecutionReference(current, wrongLock, wrongInputs)[0].ok, false)
+        }
+        lock.claudeCodeVersion = "wrong-current-version"
+        let wrongVersion = bindCkbReproExecutionReference(current, lock, inputs)
+        @Expect(wrongVersion[0].ok, true)
+        @Expect(inspector.inspect(canonicalize(Path(fixture.root)).toString(), fixture.authority, wrongVersion[1]).ok, false)
+    }
+
+    @TestCase
+    public func r7ExecutionInspectorRejectsMalformedAndChangedEvidence(): Unit {
+        let fixture = p4CompletionRun("execution-reference-drift", "none")
+        let reference = p4Reference(fixture)
+        let inspector = CkbP8ProductionReferenceRunInspector()
+        @Expect(inspector.inspect(canonicalize(Path(fixture.root)).toString(), fixture.authority, reference).ok, true)
+        let longText = StringBuilder()
+        for (_ in 0..8192) { longText.append("中文🙂") }
+        for (relative in ["run-manifest.json", "runner-provenance.json", "results.jsonl"]) {
+            let path = Path(fixture.root).join(relative)
+            let original = File.readFrom(path)
+            for (malformed in ["{", longText.toString()]) {
+                File.writeTo(path, malformed.toArray())
+                @Expect(inspector.inspect(canonicalize(Path(fixture.root)).toString(), fixture.authority, reference).ok, false)
+            }
+            File.writeTo(path, [UInt8(0xff), UInt8(0xfe)])
+            @Expect(inspector.inspect(canonicalize(Path(fixture.root)).toString(), fixture.authority, reference).ok, false)
+            File.writeTo(path, original)
+        }
+        let answer = Path(fixture.root).join("cases/CJ-HUMANEVAL-000/${CkbAbcdeGroups.D}/frozen-completion/solution.cj")
+        File.writeTo(answer, "changed 中文🙂".toArray())
+        @Expect(inspector.inspect(canonicalize(Path(fixture.root)).toString(), fixture.authority, reference).ok, false)
+    }
+
+    @TestCase
     public func r7ScaffoldBindingRequiresAuthoritativeTemplateBytes(): Unit {
         let root = Path(p7EmptyRoot("r7-scaffold-binding"))
         Directory.create(root.join("src"), recursive: true)

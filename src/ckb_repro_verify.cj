@@ -2508,6 +2508,27 @@ public func runCkbPortableReferenceHumanEval(
     out
 }
 
+// The signed template describes a historical run. Bind a separate in-memory
+// reference to the P6-validated execution before inspecting or publishing it.
+func bindCkbReproExecutionReference(template: CkbReproReferenceManifest,
+    lock: CkbReproEnvironmentLock, inputs: CkbReproRunnerInputs):
+    (CkbReproContractResult, CkbReproReferenceManifest) {
+    if (!validateCkbReproReferenceManifest(template).ok ||
+        inputs.runId == "" || lock.claudeCodeVersion == "" ||
+        inputs.knowledgeVersion != template.knowledgeVersion ||
+        inputs.providerIdentityHash != template.providerFingerprint ||
+        lock.datasetVersion != template.datasetVersion ||
+        lock.glmModel != template.model ||
+        lock.experimentGroup != template.experimentGroup) {
+        return (p8Failure("execution_reference_identity_mismatch"),
+            CkbReproReferenceManifest())
+    }
+    let execution = p8CopyReferenceManifest(template)
+    execution.runId = inputs.runId
+    execution.claudeCodeVersion = lock.claudeCodeVersion
+    (validateCkbReproReferenceManifest(execution), execution)
+}
+
 public func writeCkbPortableReferenceManifest(
     template: CkbReproReferenceManifest,
     run: CkbReproReferenceRunEvidence, runCandidateCommit: String,

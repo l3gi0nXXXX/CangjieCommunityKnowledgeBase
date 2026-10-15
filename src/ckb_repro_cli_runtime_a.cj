@@ -52,16 +52,21 @@ func executeCkbReproP8AProductionAssembly(args: Array<String>, heap: String,
         case None => return ckbP8AMainFailure(
             "run_certify_probe_required", json)
     }
+    let executionReference = bindCkbReproExecutionReference(
+        assembly.reference, assembly.environment, assembly.runnerInputs)
+    if (!executionReference[0].ok) {
+        return ckbP8AMainFailure(executionReference[0].diagnostic, json)
+    }
     let invoker = CkbInProcessReproRunnerInvoker(evaluatorBinaryHash: evaluatorBinaryHash,
         evaluatorTreeHash: evaluatorTreeHash, finalizeCheckpointRoot: finalizeCheckpointRoot,
         completedEvaluatorBinary: completedEvaluatorBinary)
     let executor = newCkbP8AProductionExecutor(assembly.restore,
-        assembly.rebuild, assembly.reference, assembly.environment,
+        assembly.rebuild, executionReference[1], assembly.environment,
         assembly.runnerInputs, assembly.preflight,
         invoker, assembly.authorityManifestText,
         lifecycle: assembly.lifecycle)
     let result = runCkbReproProductionCertification(args, heap,
-        assembly.expected, assembly.hashInputs, probe, assembly.reference,
+        assembly.expected, assembly.hashInputs, probe, executionReference[1],
         executor)
     if (json) {
         let output = "{\"ok\":${result.ok},\"diagnostic\":\"" +
