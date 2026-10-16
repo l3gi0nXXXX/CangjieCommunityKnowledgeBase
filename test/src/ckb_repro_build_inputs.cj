@@ -130,6 +130,7 @@ public class CkbReproLoadedBuildInputs {
     public var sourceLock: CkbReproSourceLock = CkbReproSourceLock()
     public var sourceMaterials: CkbReproSourceMaterialsManifest =
         CkbReproSourceMaterialsManifest()
+    public let reviewedKnowledgeMaterials = ArrayList<CkbReproReviewedKnowledgeMaterial>()
     public let inventory = ArrayList<CkbReproKnowledgeInventoryRow>()
     public let selection = ArrayList<CkbReproKnowledgeSelectionRow>()
     public var portablePolicy: CkbPortablePathPolicy = CkbPortablePathPolicy()
@@ -586,14 +587,22 @@ private func ckbAppendGenericKnowledgeAtoms(
     materials: CkbReproOwnedSourceMaterials, lock: CkbReproSourceLock,
     out: CkbReproActualSourceRecords): Bool {
     for (source in lock.entries) {
-        if (source.generatorId != "ckb-cangjie-guidance-v1") { continue }
+        if (!ckbReproIsRawKnowledgeSource(source)) { continue }
         let bytes = try { File.readFrom(Path(materials.root).join("docs")
             .join(source.outputPath)) } catch (_: Exception) {
             out.diagnostic = "generic_atom_read_failed"; return false
         }
-        let parsed = parseCkbGenericKnowledgeAtomMaterial(bytes, source)
-        if (!parsed[0]) { out.diagnostic = parsed[1]; return false }
-        out.raw.add(parsed[2])
+        if (source.generatorId == "ckb-reviewed-knowledge-material-v1") {
+            let parsed = parseCkbReproReviewedKnowledgeMaterial(bytes)
+            if (!parsed[0].ok) { out.diagnostic = parsed[0].diagnostic; return false }
+            let binding = validateCkbReproReviewedKnowledgeMaterialSourceBinding(parsed[1], source)
+            if (!binding.ok) { out.diagnostic = binding.diagnostic; return false }
+            out.raw.add(parsed[1].record)
+        } else {
+            let parsed = parseCkbGenericKnowledgeAtomMaterial(bytes, source)
+            if (!parsed[0]) { out.diagnostic = parsed[1]; return false }
+            out.raw.add(parsed[2])
+        }
     }
     true
 }
@@ -602,7 +611,7 @@ private func ckbReproRoleRequiresTypedScan(roleRoot: String,
     lock: CkbReproSourceLock): Bool {
     for (source in lock.entries) {
         if (ckbReproFirstInitRoleRoot(source.assemblyRole) == roleRoot &&
-            source.generatorId != "ckb-cangjie-guidance-v1") { return true }
+            !ckbReproIsRawKnowledgeSource(source)) { return true }
     }
     false
 }
@@ -672,21 +681,25 @@ public func ckbFirstInitReproAssemblerIdentityHash(): String {
         "source-symbols|generic-knowledge-atoms-v1|dedupe")
 }
 
-public func ckbReproPublicBuildInputRoles(): Array<String> {
-    ["build_contract", "source_lock", "source_materials",
-     "knowledge_inventory", "knowledge_selection", "portable_policy",
-     "api_routes"]
+public func ckbReproPublicBuildInputRoles(
+    schemaVersion!: String = "ckb-repro-build-inputs-v1"): Array<String> {
+    if (schemaVersion == "ckb-repro-build-inputs-v2") {
+        return ["build_contract", "source_lock", "source_materials", "knowledge_inventory",
+            "knowledge_selection", "portable_policy", "api_routes", "knowledge_materials"]
+    }
+    ["build_contract", "source_lock", "source_materials", "knowledge_inventory",
+        "knowledge_selection", "portable_policy", "api_routes"]
 }
 
 public func validateCkbReproBuildInputManifest(
     manifest: CkbReproBuildInputManifest): CkbReproContractResult {
-    if (manifest.schemaVersion != "ckb-repro-build-inputs-v1" ||
+    if (!["ckb-repro-build-inputs-v1", "ckb-repro-build-inputs-v2"].contains(manifest.schemaVersion) ||
         manifest.candidateVersion.trimAscii() == "" ||
         manifest.targetVersion.trimAscii() == "" ||
         manifest.expectedRawCount < 0) {
         return ckbBuildInputsFailure("build_inputs_manifest_invalid")
     }
-    let expected = HashSet<String>(ckbReproPublicBuildInputRoles())
+    let expected = HashSet<String>(ckbReproPublicBuildInputRoles(schemaVersion: manifest.schemaVersion))
     let seen = HashSet<String>()
     let seenPaths = HashSet<String>()
     for (asset in manifest.assets) {
@@ -695,6 +708,9 @@ public func validateCkbReproBuildInputManifest(
             !validateCkbReproBundleRelativePath(asset.relativePath).ok ||
             asset.size < 0 || !ckbBuildInputsHash(asset.sha256)) {
             return ckbBuildInputsFailure("build_inputs_role_contract_invalid")
+        }
+        if (asset.role == "knowledge_materials" && asset.size > 64 * 1024 * 1024) {
+            return ckbBuildInputsFailure("reviewed_knowledge_materials_size_invalid")
         }
         seen.add(asset.role); seenPaths.add(asset.relativePath)
     }
@@ -1151,6 +1167,17 @@ public func loadCkbReproPublicBuildInputs(root: String,
             out.diagnostic = lockValidation.diagnostic; return out
         }
         out.sourceLock = lock[1]
+        if (manifest.schemaVersion == "ckb-repro-build-inputs-v2") {
+            let capsuleAsset = ckbCaptureBuildInputAsset(root,
+                ckbBuildInputsAsset(manifest, "knowledge_materials"), backend)
+            if (!capsuleAsset.contract.ok) { out.diagnostic = capsuleAsset.contract.diagnostic; return out }
+            let reviewed = parseCkbReproReviewedKnowledgeMaterials(capsuleAsset.bytes)
+            if (!reviewed[0].ok) { out.diagnostic = reviewed[0].diagnostic; return out }
+            for (material in reviewed[1]) { out.reviewedKnowledgeMaterials.add(material) }
+        }
+        let reviewedCoverage = validateCkbReproReviewedKnowledgeMaterialCoverage(
+            out.sourceLock, out.reviewedKnowledgeMaterials)
+        if (!reviewedCoverage.ok) { out.diagnostic = reviewedCoverage.diagnostic; return out }
         captured = ckbCaptureBuildInputAsset(root,
             ckbBuildInputsAsset(manifest, "source_materials"), backend)
         if (!captured.contract.ok) {
@@ -1739,4 +1766,290 @@ private func ckbBuildInputsSuccess(): CkbReproContractResult {
 
 private func ckbBuildInputsFailure(value: String): CkbReproContractResult {
     let out = CkbReproContractResult(); out.diagnostic = value; out
+}
+
+
+// Public, hash-bound source bytes for reviewed knowledge. The original record
+// is retained; P4 normalizes its copy at the existing source assembly boundary.
+public class CkbReproReviewedKnowledgeMaterial {
+    public var sourceId: String = ""
+    public var originCandidateHash: String = ""
+    public var originFrozenManifestHash: String = ""
+    public var assetLineage: String = ""
+    public var record: RawRecord = RawRecord()
+    public init() {}
+}
+
+public func makeCkbReproReviewedKnowledgeMaterial(record: RawRecord,
+    originCandidateHash: String, originFrozenManifestHash: String,
+    assetLineage: String): CkbReproReviewedKnowledgeMaterial {
+    let out = CkbReproReviewedKnowledgeMaterial()
+    out.record = record; out.originCandidateHash = originCandidateHash
+    out.originFrozenManifestHash = originFrozenManifestHash
+    out.assetLineage = assetLineage
+    out.sourceId = "generated/reviewed-knowledge/" +
+        benchmarkGapSha256(canonicalCkbPortableRawRecord(record)).replace("sha256:", "")
+    out
+}
+
+private func ckbReviewedMetadataJson(m: KnowledgeMetadata): String {
+    let fields = [
+        ("sourceId", JsonString(m.sourceId).toString()),
+        ("sourceType", JsonString(m.sourceType).toString()),
+        ("sourceUrl", JsonString(m.sourceUrl).toString()),
+        ("repo", JsonString(m.repo).toString()),
+        ("path", JsonString(m.path).toString()),
+        ("symbol", JsonString(m.symbol).toString()),
+        ("commit", JsonString(m.commit).toString()),
+        ("docVersion", JsonString(m.docVersion).toString()),
+        ("targetVersion", JsonString(m.targetVersion).toString()),
+        ("sourceSet", JsonString(m.sourceSet).toString()),
+        ("versionResolutionId", JsonString(m.versionResolutionId).toString()),
+        ("crawlAt", JsonString(m.crawlAt).toString()),
+        ("indexedAt", JsonString(m.indexedAt).toString()),
+        ("knowledgeVersion", JsonString(m.knowledgeVersion).toString()),
+        ("candidateVersion", JsonString(m.candidateVersion).toString()),
+        ("contentSize", "${m.contentSize}"),
+        ("trustLevel", JsonString(m.trustLevel).toString()),
+        ("reviewState", JsonString(m.reviewState).toString()),
+        ("license", JsonString(m.license).toString()),
+        ("repoVisibility", JsonString(m.repoVisibility).toString())
+    ]
+    let out = StringBuilder(); out.append("{")
+    for (index in 0..fields.size) {
+        if (index > 0) { out.append(",") }
+        out.append(JsonString(fields[index][0]).toString() + ":" + fields[index][1])
+    }
+    out.append(",\"derivedFrom\":[")
+    for (index in 0..m.derivedFrom.size) {
+        if (index > 0) { out.append(",") }
+        out.append(JsonString(m.derivedFrom[index]).toString())
+    }
+    out.append("]}"); out.toString()
+}
+
+private func ckbReviewedMetadataFromJson(object: JsonObject): KnowledgeMetadata {
+    if (object.size() != 21) { throw Exception("reviewed_metadata_fields_invalid") }
+    let m = KnowledgeMetadata()
+    m.sourceId = object.get("sourceId").getOrThrow().asString().getValue()
+    m.sourceType = object.get("sourceType").getOrThrow().asString().getValue()
+    m.sourceUrl = object.get("sourceUrl").getOrThrow().asString().getValue()
+    m.repo = object.get("repo").getOrThrow().asString().getValue()
+    m.path = object.get("path").getOrThrow().asString().getValue()
+    m.symbol = object.get("symbol").getOrThrow().asString().getValue()
+    m.commit = object.get("commit").getOrThrow().asString().getValue()
+    m.docVersion = object.get("docVersion").getOrThrow().asString().getValue()
+    m.targetVersion = object.get("targetVersion").getOrThrow().asString().getValue()
+    m.sourceSet = object.get("sourceSet").getOrThrow().asString().getValue()
+    m.versionResolutionId = object.get("versionResolutionId").getOrThrow().asString().getValue()
+    m.crawlAt = object.get("crawlAt").getOrThrow().asString().getValue()
+    m.indexedAt = object.get("indexedAt").getOrThrow().asString().getValue()
+    m.knowledgeVersion = object.get("knowledgeVersion").getOrThrow().asString().getValue()
+    m.candidateVersion = object.get("candidateVersion").getOrThrow().asString().getValue()
+    m.contentSize = object.get("contentSize").getOrThrow().asInt().getValue()
+    m.trustLevel = object.get("trustLevel").getOrThrow().asString().getValue()
+    m.reviewState = object.get("reviewState").getOrThrow().asString().getValue()
+    m.license = object.get("license").getOrThrow().asString().getValue()
+    m.repoVisibility = object.get("repoVisibility").getOrThrow().asString().getValue()
+    let derived = ArrayList<String>()
+    for (value in object.get("derivedFrom").getOrThrow().asArray().getItems()) {
+        derived.add(value.asString().getValue())
+    }
+    m.derivedFrom = derived.toArray(); m
+}
+
+public func renderCkbReproReviewedKnowledgeMaterial(
+    material: CkbReproReviewedKnowledgeMaterial): String {
+    let record = material.record
+    let recordJson = "{\"sourceId\":" + JsonString(record.sourceId).toString() +
+        ",\"title\":" + JsonString(record.title).toString() +
+        ",\"content\":" + JsonString(record.content).toString() +
+        ",\"contentHash\":" + JsonString(record.contentHash).toString() +
+        ",\"requiresReview\":${record.requiresReview},\"metadata\":" +
+        ckbReviewedMetadataJson(record.metadata) + "}"
+    "{\"schemaVersion\":\"ckb-reviewed-knowledge-material-v1\",\"sourceId\":" +
+        JsonString(material.sourceId).toString() + ",\"originCandidateHash\":" +
+        JsonString(material.originCandidateHash).toString() + ",\"originFrozenManifestHash\":" +
+        JsonString(material.originFrozenManifestHash).toString() + ",\"assetLineage\":" +
+        JsonString(material.assetLineage).toString() + ",\"recordHash\":" +
+        JsonString(benchmarkGapSha256(canonicalCkbPortableRawRecord(record))).toString() +
+        ",\"record\":" + recordJson + "}\n"
+}
+
+public func ckbReproReviewedKnowledgeMaterialSource(
+    material: CkbReproReviewedKnowledgeMaterial): CkbReproSourceLockEntry {
+    let source = CkbReproSourceLockEntry()
+    source.sourceId = material.sourceId; source.sourceType = "generated"
+    source.generatorId = "ckb-reviewed-knowledge-material-v1"; source.generatorVersion = "1"
+    source.generatorSourceHash = benchmarkGapSha256(
+        "ckb-reviewed-knowledge-material-v1|1|canonical-raw-record")
+    source.inputHashes.add(benchmarkGapSha256(canonicalCkbPortableRawRecord(material.record)))
+    source.inputHashes.add(material.originCandidateHash)
+    source.inputHashes.add(material.originFrozenManifestHash)
+    source.outputHash = benchmarkGapSha256(renderCkbReproReviewedKnowledgeMaterial(material))
+    source.outputPath = material.record.metadata.path; source.license = material.record.metadata.license
+    source.assemblyRole = "generated_guidance"; source.outputKind = CangjieTypedRecordKinds.KNOWLEDGE_ATOM
+    source
+}
+
+public func validateCkbReproReviewedKnowledgeMaterial(
+    material: CkbReproReviewedKnowledgeMaterial): CkbReproContractResult {
+    if (!ckbBuildInputsHash(material.originCandidateHash) ||
+        !ckbBuildInputsHash(material.originFrozenManifestHash)) {
+        return ckbBuildInputsFailure("reviewed_knowledge_material_hash_invalid")
+    }
+    let record = material.record
+    if (record.sourceId == "" || record.title == "" || record.content == "" || record.contentHash == "" ||
+        record.requiresReview || record.metadata.sourceId != record.sourceId ||
+        record.metadata.sourceSet != CangjieSourceSets.KNOWLEDGE_ATOMS ||
+        record.metadata.knowledgeVersion == "" || record.metadata.candidateVersion == "" ||
+        ![ReviewStates.REVIEWED, ReviewStates.TRUSTED].contains(record.metadata.reviewState) ||
+        !["independent", "humaneval_164_derived"].contains(material.assetLineage)) {
+        return ckbBuildInputsFailure("reviewed_knowledge_material_invalid")
+    }
+    if (record.content.toArray().size > 64 * 1024 ||
+        renderCkbReproReviewedKnowledgeMaterial(material).toArray().size > 64 * 1024) {
+        return ckbBuildInputsFailure("reviewed_knowledge_material_size_invalid")
+    }
+    let expected = "generated/reviewed-knowledge/" +
+        benchmarkGapSha256(canonicalCkbPortableRawRecord(record)).replace("sha256:", "")
+    if (material.sourceId != expected) {
+        return ckbBuildInputsFailure("reviewed_knowledge_material_hash_mismatch")
+    }
+    let portable = normalizeCkbRawRecordPortablePaths(record, CkbPortablePathContext())
+    if (!portable.ok || !ckbReproValidatedPublicRawRecordIdentity(
+        portable.record, CkbPortablePathContext()).ok) {
+        return ckbBuildInputsFailure("reviewed_knowledge_material_invalid")
+    }
+    let lock = CkbReproSourceLock(); lock.entries.add(ckbReproReviewedKnowledgeMaterialSource(material))
+    if (!validateCkbReproBuildLocks(lock).ok) {
+        return ckbBuildInputsFailure("reviewed_knowledge_material_invalid")
+    }
+    ckbBuildInputsSuccess()
+}
+
+private func ckbReviewedMaterialFromJson(object: JsonObject):
+    (CkbReproContractResult, CkbReproReviewedKnowledgeMaterial) {
+    let material = CkbReproReviewedKnowledgeMaterial()
+    if (object.size() != 7 || ckbBuildInputsString(object, "schemaVersion") !=
+        "ckb-reviewed-knowledge-material-v1") {
+        return (ckbBuildInputsFailure("reviewed_knowledge_material_contract_invalid"), material)
+    }
+    material.sourceId = ckbBuildInputsString(object, "sourceId")
+    material.originCandidateHash = ckbBuildInputsString(object, "originCandidateHash")
+    material.originFrozenManifestHash = ckbBuildInputsString(object, "originFrozenManifestHash")
+    material.assetLineage = ckbBuildInputsString(object, "assetLineage")
+    let value = object.get("record").getOrThrow().asObject()
+    if (value.size() != 6) {
+        return (ckbBuildInputsFailure("reviewed_knowledge_material_contract_invalid"), material)
+    }
+    let record = RawRecord()
+    record.sourceId = ckbBuildInputsString(value, "sourceId"); record.title = ckbBuildInputsString(value, "title")
+    record.content = ckbBuildInputsString(value, "content"); record.contentHash = ckbBuildInputsString(value, "contentHash")
+    record.requiresReview = value.get("requiresReview").getOrThrow().asBool().getValue()
+    record.metadata = ckbReviewedMetadataFromJson(value.get("metadata").getOrThrow().asObject())
+    material.record = record
+    if (ckbBuildInputsString(object, "recordHash") != benchmarkGapSha256(canonicalCkbPortableRawRecord(record))) {
+        return (ckbBuildInputsFailure("reviewed_knowledge_material_hash_mismatch"), material)
+    }
+    (validateCkbReproReviewedKnowledgeMaterial(material), material)
+}
+
+public func parseCkbReproReviewedKnowledgeMaterial(bytes: Array<UInt8>):
+    (CkbReproContractResult, CkbReproReviewedKnowledgeMaterial) {
+    let empty = CkbReproReviewedKnowledgeMaterial()
+    if (bytes.size <= 0 || bytes.size > 64 * 1024) {
+        return (ckbBuildInputsFailure("reviewed_knowledge_material_size_invalid"), empty)
+    }
+    let text = try { String.fromUtf8(bytes) } catch (_: Exception) {
+        return (ckbBuildInputsFailure("invalid_response_encoding"), empty)
+    }
+    try {
+        let parsed = ckbReviewedMaterialFromJson(JsonValue.fromStr(text).asObject())
+        if (!parsed[0].ok) { return parsed }
+        if (renderCkbReproReviewedKnowledgeMaterial(parsed[1]) != text) {
+            return (ckbBuildInputsFailure("reviewed_knowledge_material_noncanonical"), empty)
+        }
+        parsed
+    } catch (_: Exception) { (ckbBuildInputsFailure("malformed_json"), empty) }
+}
+
+public func renderCkbReproReviewedKnowledgeMaterials(
+    materials: ArrayList<CkbReproReviewedKnowledgeMaterial>): String {
+    let rows = ArrayList<String>()
+    for (material in materials) { rows.add(renderCkbReproReviewedKnowledgeMaterial(material).trimAscii()) }
+    let ordered = rows.toArray(); sort(ordered)
+    "{\"schemaVersion\":\"ckb-reviewed-knowledge-materials-v1\",\"materials\":[" +
+        ckbBuildInputsJoin(ordered, ",") + "]}\n"
+}
+
+public func parseCkbReproReviewedKnowledgeMaterials(bytes: Array<UInt8>):
+    (CkbReproContractResult, ArrayList<CkbReproReviewedKnowledgeMaterial>) {
+    let out = ArrayList<CkbReproReviewedKnowledgeMaterial>()
+    if (bytes.size <= 0 || bytes.size > 64 * 1024 * 1024) {
+        return (ckbBuildInputsFailure("reviewed_knowledge_materials_size_invalid"), out)
+    }
+    let text = try { String.fromUtf8(bytes) } catch (_: Exception) {
+        return (ckbBuildInputsFailure("invalid_response_encoding"), out)
+    }
+    try {
+        let object = JsonValue.fromStr(text).asObject()
+        if (object.size() != 2 || ckbBuildInputsString(object, "schemaVersion") !=
+            "ckb-reviewed-knowledge-materials-v1") {
+            return (ckbBuildInputsFailure("reviewed_knowledge_material_contract_invalid"), out)
+        }
+        let seen = HashSet<String>()
+        for (value in object.get("materials").getOrThrow().asArray().getItems()) {
+            let parsed = ckbReviewedMaterialFromJson(value.asObject())
+            if (!parsed[0].ok) { return (parsed[0], out) }
+            if (!seen.add(parsed[1].sourceId)) {
+                return (ckbBuildInputsFailure("reviewed_knowledge_material_duplicate"), out)
+            }
+            out.add(parsed[1])
+        }
+        if (out.isEmpty()) { return (ckbBuildInputsFailure("reviewed_knowledge_material_invalid"), out) }
+        if (renderCkbReproReviewedKnowledgeMaterials(out) != text) {
+            return (ckbBuildInputsFailure("reviewed_knowledge_material_noncanonical"), out)
+        }
+        (ckbBuildInputsSuccess(), out)
+    } catch (_: Exception) { (ckbBuildInputsFailure("malformed_json"), out) }
+}
+
+public func validateCkbReproReviewedKnowledgeMaterialSourceBinding(
+    material: CkbReproReviewedKnowledgeMaterial,
+    source: CkbReproSourceLockEntry): CkbReproContractResult {
+    let valid = validateCkbReproReviewedKnowledgeMaterial(material)
+    if (!valid.ok) { return valid }
+    if (canonicalCkbReproSourceLockEntryHash(source) !=
+        canonicalCkbReproSourceLockEntryHash(ckbReproReviewedKnowledgeMaterialSource(material))) {
+        return ckbBuildInputsFailure("reviewed_knowledge_material_source_mismatch")
+    }
+    ckbBuildInputsSuccess()
+}
+
+public func validateCkbReproReviewedKnowledgeMaterialCoverage(lock: CkbReproSourceLock,
+    materials: ArrayList<CkbReproReviewedKnowledgeMaterial>): CkbReproContractResult {
+    let expected = HashMap<String, CkbReproSourceLockEntry>()
+    for (source in lock.entries) {
+        if (source.generatorId == "ckb-reviewed-knowledge-material-v1") { expected[source.sourceId] = source }
+    }
+    let seen = HashSet<String>()
+    for (material in materials) {
+        if (seen.contains(material.sourceId) || !expected.contains(material.sourceId)) {
+            return ckbBuildInputsFailure("reviewed_knowledge_materials_source_coverage_mismatch")
+        }
+        let result = validateCkbReproReviewedKnowledgeMaterialSourceBinding(
+            material, expected.get(material.sourceId).getOrThrow())
+        if (!result.ok) { return result }
+        seen.add(material.sourceId)
+    }
+    if (seen.size != expected.size) {
+        return ckbBuildInputsFailure("reviewed_knowledge_materials_source_coverage_mismatch")
+    }
+    ckbBuildInputsSuccess()
+}
+
+func ckbReproIsRawKnowledgeSource(source: CkbReproSourceLockEntry): Bool {
+    source.sourceType == "generated" && ["ckb-cangjie-guidance-v1",
+        "ckb-reviewed-knowledge-material-v1"].contains(source.generatorId)
 }

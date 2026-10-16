@@ -375,7 +375,8 @@ func runCkbReproP4ProductionComposition(args: Array<String>):
     assembly.publicRoot = publicRoot; assembly.manifest = manifest[1]
     assembly.authority = authority[1]; assembly.reader = Some(reader)
     assembly.materialBackend = Some(CkbPinnedSourceMaterialBackend(
-        loaded.sourceLock, sourceCacheRoot))
+        loaded.sourceLock, sourceCacheRoot,
+        reviewedKnowledgeMaterials: loaded.reviewedKnowledgeMaterials))
     assembly.materializer = Some(CkbFilesystemOwnedSourceMaterializer(
         ownedSourceRoot))
     ckbReproExecuteP4BuildWithCleanup(forwarded, prepared.json, assembly,

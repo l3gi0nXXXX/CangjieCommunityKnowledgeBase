@@ -468,6 +468,22 @@ public func parseCkbReproBuildInputManifest(bytes: Array<UInt8>):
 
 public func renderCkbReproBuildInputManifest(
     manifest: CkbReproBuildInputManifest): String {
+    if (manifest.schemaVersion == "ckb-repro-build-inputs-v2") {
+        let reviewedRows = ArrayList<String>()
+        for (role in ckbReproPublicBuildInputRoles(schemaVersion: manifest.schemaVersion)) {
+            for (asset in manifest.assets) {
+                if (asset.role == role) {
+                    reviewedRows.add("{\"role\":" + JsonString(asset.role).toString() +
+                        ",\"relativePath\":" + JsonString(asset.relativePath).toString() +
+                        ",\"size\":${asset.size},\"sha256\":" + JsonString(asset.sha256).toString() + "}")
+                }
+            }
+        }
+        return "{\"schemaVersion\":\"ckb-repro-build-inputs-v2\",\"candidateVersion\":" +
+            JsonString(manifest.candidateVersion).toString() + ",\"targetVersion\":" +
+            JsonString(manifest.targetVersion).toString() + ",\"expectedRawCount\":${manifest.expectedRawCount},\"assets\":[" +
+            ckbCliCompositionJoin(reviewedRows) + "]}"
+    }
     let rows = ArrayList<String>()
     for (role in ckbReproPublicBuildInputRoles()) {
         for (asset in manifest.assets) {

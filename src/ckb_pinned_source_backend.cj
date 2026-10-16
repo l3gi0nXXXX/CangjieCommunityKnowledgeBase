@@ -73,19 +73,26 @@ public class CkbPinnedSourceMaterialBackend <:
     private let cacheRoot: String
     private let command: CkbPinnedSourceCommandExecutor
     private let lockValid: Bool
+    private let reviewedKnowledgeMaterials = HashMap<String, CkbReproReviewedKnowledgeMaterial>()
+    private let reviewedKnowledgeMaterialsValid: Bool
     private let sources = HashMap<String, CkbReproSourceLockEntry>()
     private let paths = HashMap<String, String>()
     private let repositories = HashMap<String, String>()
     public init(lock: CkbReproSourceLock, cacheRoot: String,
         command!: CkbPinnedSourceCommandExecutor =
-            CkbNativePinnedSourceCommandExecutor()) {
+            CkbNativePinnedSourceCommandExecutor(),
+        reviewedKnowledgeMaterials!: ArrayList<CkbReproReviewedKnowledgeMaterial> =
+            ArrayList<CkbReproReviewedKnowledgeMaterial>()) {
+        this.reviewedKnowledgeMaterialsValid =
+            validateCkbReproReviewedKnowledgeMaterialCoverage(lock, reviewedKnowledgeMaterials).ok
+        for (material in reviewedKnowledgeMaterials) { this.reviewedKnowledgeMaterials[material.sourceId] = material }
         this.cacheRoot = cacheRoot; this.command = command
         this.lockValid = validateCkbReproBuildLocks(lock).ok
         for (entry in lock.entries) { this.sources[entry.sourceId] = entry }
     }
     public func fetch(entry: CkbReproSourceMaterialEntry): CkbReproBackendResult {
         let source = ckbPinnedSourceForMaterial(entry, this.sources)
-        if (!this.lockValid || source[0] != "ok" ||
+        if (!this.lockValid || !this.reviewedKnowledgeMaterialsValid || source[0] != "ok" ||
             source[1].sourceType != "external_git") {
             return CkbReproBackendResult(false, "")
         }
@@ -115,14 +122,24 @@ public class CkbPinnedSourceMaterialBackend <:
     }
     public func generate(entry: CkbReproSourceMaterialEntry): CkbReproBackendResult {
         let source = ckbPinnedSourceForMaterial(entry, this.sources)
-        if (!this.lockValid || source[0] != "ok" ||
+        if (!this.lockValid || !this.reviewedKnowledgeMaterialsValid || source[0] != "ok" ||
             source[1].sourceType != "generated") {
             return CkbReproBackendResult(false, "")
         }
+        var generated: ?String = None
+        if (source[1].generatorId == "ckb-reviewed-knowledge-material-v1") {
+            let material = match (this.reviewedKnowledgeMaterials.get(source[1].sourceId)) {
+                case Some(value) => value
+                case None => return CkbReproBackendResult(false, "")
+            }
+            if (!validateCkbReproReviewedKnowledgeMaterialSourceBinding(material, source[1]).ok) {
+                return CkbReproBackendResult(false, "")
+            }
+            generated = Some(renderCkbReproReviewedKnowledgeMaterial(material))
+        } else { generated = ckbPinnedGeneratedContent(source[1]) }
         if (!ckbPinnedPrepareRoot(this.cacheRoot)) {
             return CkbReproBackendResult(false, "")
         }
-        let generated = ckbPinnedGeneratedContent(source[1])
         let text = match (generated) {
             case Some(value) => value
             case None => return CkbReproBackendResult(false, "")
