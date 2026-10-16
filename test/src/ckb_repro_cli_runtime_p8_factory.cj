@@ -155,7 +155,8 @@ func buildCkbReproP8ProductionStages(
     out.rebuild.buildManifest = buildManifest
     out.rebuild.authority = authority[1]; out.rebuild.reader = Some(reader)
     out.rebuild.materialBackend = Some<CkbReproMaterializingSourceBackend>(
-        CkbPinnedSourceMaterialBackend(loaded.sourceLock, options.sourceRoot))
+        CkbPinnedSourceMaterialBackend(loaded.sourceLock, options.sourceRoot,
+            reviewedKnowledgeMaterials: loaded.reviewedKnowledgeMaterials))
     out.rebuild.materializer = Some<CkbReproOwnedSourceMaterializer>(
         CkbFilesystemOwnedSourceMaterializer(
             Path(options.workRoot).join("owned-sources").toString()))

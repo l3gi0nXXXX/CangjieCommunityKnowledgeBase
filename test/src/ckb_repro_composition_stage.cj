@@ -669,14 +669,16 @@ private func ckbCompositionStagePublicInputs(
     let manifestRead = ckbReproReadSingleFileNoFollow(manifestInput, 64 * 1024)
     if (!manifestRead[0]) { return "composition_stage_public_manifest_invalid" }
     let parsed = parseCkbReproBuildInputManifest(manifestRead[1])
-    if (!parsed[0].ok || parsed[1].assets.size != 7) {
+    if (!parsed[0].ok) {
         return "composition_stage_public_manifest_invalid"
     }
     let backend = CkbReproFilesystemBundleReadBackend()
     if (!backend.rootExists(options.publicInputRoot) ||
-        backend.list(options.publicInputRoot).size != 7) {
+        backend.list(options.publicInputRoot).size != parsed[1].assets.size) {
         return "composition_stage_public_inputs_invalid"
     }
+    let loaded = loadCkbReproPublicBuildInputs(options.publicInputRoot, parsed[1], backend)
+    if (!loaded.ok) { return loaded.diagnostic }
     for (asset in parsed[1].assets) {
         let captured = ckbCaptureBuildInputAsset(options.publicInputRoot,
             asset, backend)

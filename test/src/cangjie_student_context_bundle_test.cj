@@ -903,6 +903,104 @@ private func s3DerivedReferenceCliArgs(fixture:S3DerivedReferenceFixture,json:Bo
         "--output",fixture.options.outputPath]){values.add(value)};if(json){values.add("--json")};values.toArray()
 }
 
+// Test-only reviewed export authority, constructed through the same native
+// snapshot, frozen-reference, approval and context publication boundaries.
+public class KmeOriginAuthorityFixture {
+    public let options: CkbPublicBuildInputExportOptions
+    public let sourceRoot: Path
+    public let baseRoot: Path
+    public let workRoot: Path
+    public init(options: CkbPublicBuildInputExportOptions, sourceRoot: Path, baseRoot: Path, workRoot: Path) {
+        this.options = options; this.sourceRoot = sourceRoot; this.baseRoot = baseRoot; this.workRoot = workRoot
+    }
+}
+
+public func kmeOriginAuthorityFixture(name: String): KmeOriginAuthorityFixture {
+    let source = s3DerivedReferenceFixture("kme-origin-" + name)
+    var baseRoot = ""
+    try {
+        let selected = try { String.fromUtf8(File.readFrom(Path(source.options.selectedAtomsPath))) }
+            catch (_: Exception) { throw Exception("fixture_encoding_invalid") }
+        let curated = curateBenchmarkGapRecords(parseBenchmarkGapInputsJsonl(selected).inputs)
+        if (!curated.ok || curated.records.size != 1) { throw Exception("fixture_curation_invalid") }
+        let snapshot = source.context.store.loadActiveSnapshot(); let normalized = curated.records[0]
+        normalized.metadata.knowledgeVersion = snapshot.activeVersion
+        normalized.metadata.candidateVersion = snapshot.candidateVersion
+        let raw = RawRecord(); raw.sourceId = normalized.sourceId; raw.title = normalized.title
+        raw.content = normalized.chunk; raw.metadata = cangjieCopyKnowledgeMetadata(normalized.metadata)
+        raw.requiresReview = normalized.requiresReview; raw.contentHash = cangjieTypedRecordContentHash(raw.sourceId, raw.content)
+        snapshot.rawRecords.clear(); snapshot.rawRecords.add(raw)
+        snapshot.normalizedRecords.clear(); snapshot.normalizedRecords.add(normalized)
+        snapshot.activeIndex.clear(); snapshot.activeIndex.add(normalized)
+        let kb = KnowledgeBase(FakeClock(0))
+        if (!kb.restoreActiveSnapshot(snapshot) || !kb.persistActiveSnapshot(source.context.store).ok) {
+            throw Exception("fixture_source_commit_failed")
+        }
+        let current = source.context.store.loadActiveSnapshot(); let pointer = source.context.store.loadActiveSnapshotPointer()
+        var frozen = try { String.fromUtf8(File.readFrom(source.context.manifest)) }
+            catch (_: Exception) { throw Exception("fixture_encoding_invalid") }
+        let oldFrozen = JsonValue.fromStr(frozen).asObject()
+        for ((key, value) in [("txIdHash", benchmarkGapSha256(pointer.txId)),
+            ("activePointerHash", ckbActiveSnapshotPointerIdentityHash(pointer)),
+            ("transactionHash", s3DirectoryHash(source.context.store.root.join("transactions").join(pointer.txId))),
+            ("candidateChecksum", ckbCertifiedNormalizedRecordsChecksum(current.normalizedRecords))]) {
+            frozen = frozen.replace("\"${key}\":\"${s3ContextBundleJsonString(oldFrozen, key)}\"", "\"${key}\":\"${value}\"")
+        }
+        let frozenBody = frozen.split(",\"evidenceHash\":")[0]
+        File.writeTo(source.context.manifest, (frozenBody + ",\"evidenceHash\":\"${benchmarkGapSha256(frozenBody + "}")}\"}").toArray())
+        let reference = ckbWriteDerivedFrozenKnowledgeReference(source.context.store, source.options)
+        if (!reference.ok) { throw Exception("fixture_reference_invalid:" + reference.diagnostic) }
+        let base = s4PublishedStudentValidatedContext("kme-base-" + name, benchmarkGapSha256("synthetic-provider"), "synthetic-model")
+        baseRoot = Path(base.contextRoot).parent.toString()
+        let candidate = s3ProductionKnowledgeOnlyUpdateFixture(base)
+        File.writeTo(candidate.candidate.join("knowledge/knowledge-candidate-reference.json"), (reference.referenceJson + "\n").toArray())
+        let manifestPath = candidate.candidate.join("candidate-set-manifest.json")
+        var candidateText = try { String.fromUtf8(File.readFrom(manifestPath)).trimAscii() }
+            catch (_: Exception) { throw Exception("fixture_encoding_invalid") }
+        let old = JsonValue.fromStr(candidateText).asObject()
+        let baseManifest = JsonValue.fromStr(readStudentContextBundleV2(base.contextRoot).manifestJson.trimAscii()).asObject()
+        let ref = JsonValue.fromStr(reference.referenceJson).asObject()
+        let tree = benchmarkGapSha256(s3TreeInventory(candidate.candidate.join("knowledge")))
+        let inventory = benchmarkGapSha256(s3CandidateInventory(candidate.candidate))
+        let combination = benchmarkGapSha256(s3Part(s3ContextBundleJsonString(baseManifest, "rulesHash")) +
+            s3Part(s3ContextBundleJsonString(baseManifest, "skillProjectionHash")) +
+            s3Part(s3ContextBundleJsonString(ref, "knowledgeContentHash")) +
+            s3Part(s3ContextBundleJsonString(old, "sourceClosureHash")) +
+            s3Part(s3ContextBundleJsonString(old, "protectedClosureHash")))
+        candidateText = candidateText.replace(",\"candidateSetHash\":\"${s3ContextBundleJsonString(old, "candidateSetHash")}\"", "")
+        for ((key, value) in [("knowledgeCandidateHash", reference.knowledgeCandidateHash),
+            ("knowledgeTreeHash", tree), ("knowledgeTargetVersion", current.activeVersion),
+            ("assetInventoryHash", inventory), ("combinationAuditHash", combination)]) {
+            candidateText = candidateText.replace("\"${key}\":\"${s3ContextBundleJsonString(old, key)}\"", "\"${key}\":\"${value}\"")
+        }
+        let candidateHash = benchmarkGapSha256(candidateText)
+        File.writeTo(manifestPath, (candidateText.replace("}", ",\"candidateSetHash\":\"${candidateHash}\"}") + "\n").toArray())
+        var approval = try { String.fromUtf8(File.readFrom(candidate.approval)) }
+            catch (_: Exception) { throw Exception("fixture_encoding_invalid") }
+        let oldApproval = JsonValue.fromStr(approval.trimAscii()).asObject()
+        for ((key, value) in [("candidateSetHash", candidateHash), ("knowledgeCandidateHash", reference.knowledgeCandidateHash),
+            ("knowledgeTreeHash", tree), ("assetInventoryHash", inventory), ("combinationAuditHash", combination)]) {
+            approval = approval.replace("\"${key}\":\"${s3ContextBundleJsonString(oldApproval, key)}\"", "\"${key}\":\"${value}\"")
+        }
+        File.writeTo(candidate.approval, approval.toArray())
+        let allowed = source.context.allowed.parent.toString(); let output = Path(baseRoot).join("reviewed-context")
+        let published = compileAndPublishStudentContextBundle(allowed, "synthetic-reviewed-context", candidate.candidate.toString(),
+            candidate.approval.toString(), base.contextRoot, source.context.manifest.toString(), source.context.store, output.toString(), false)
+        if (!published.ok) { throw Exception("fixture_context_invalid:" + published.diagnostic) }
+        let work = Path(baseRoot).join("export-origin-work"); Directory.create(work)
+        let options = CkbPublicBuildInputExportOptions(); options.reviewedKnowledge = true; options.diagnostic = "ok"
+        options.allowedRoot = allowed; options.studentContextRoot = output.toString()
+        options.storeRoot = source.context.store.rootPath(); options.frozenManifestPath = source.context.manifest.toString()
+        options.selectedAtomsPath = source.options.selectedAtomsPath; options.selectionProofPath = source.options.selectionProofPath
+        options.atomTestSummaryPath = source.options.atomTestSummaryPath
+        KmeOriginAuthorityFixture(options, source.context.allowed, Path(baseRoot), work)
+    } catch (error: Exception) {
+        if (baseRoot != "" && exists(Path(baseRoot))) { remove(Path(baseRoot), recursive: true) }
+        if (exists(source.context.allowed)) { remove(source.context.allowed, recursive: true) }
+        throw error
+    }
+}
+
 public class S5SplitLeakStudentContextFixture {
     public let args: Array<String>
     public let output: String
