@@ -211,7 +211,7 @@ private func cangjieSourceBaseRecord(relativePath: String, moduleName: String, s
 
 private func cangjieSourceSymbolCardContent(symbolKey: String, moduleName: String, imports: ArrayList<String>, signature: String, receiver: String, availability: String, diagnostic: String): String {
     let signatureStatus = if (diagnostic == "") { "complete" } else { diagnostic }
-    "symbolKey=${symbolKey}\nmodule=${moduleName}\nimportLine=${cangjieSourceBestImport(imports, moduleName)}\nimportCandidates=${cangjieSourceJoinImports(imports)}\nsignature=${signature}\nreceiver=${receiver}\ndeclaringType=${receiver}\nparams=${cangjieSourceParams(signature)}\nreturnType=${cangjieSourceReturnType(signature)}\navailability=${availability}\naliases=${cangjieSourceSymbolAliases(symbolKey, moduleName, receiver)}\nmodulePath=${moduleName}\nsignatureStatus=${signatureStatus}\ndiagnostic=${diagnostic}"
+    "symbolKey=${symbolKey}\nmodule=${moduleName}\nimportLine=${cangjieSourceConsumerImport(moduleName)}\nimportCandidates=${cangjieSourceJoinImports(imports)}\nsignature=${signature}\nreceiver=${receiver}\ndeclaringType=${receiver}\nparams=${cangjieSourceParams(signature)}\nreturnType=${cangjieSourceReturnType(signature)}\navailability=${availability}\naliases=${cangjieSourceSymbolAliases(symbolKey, moduleName, receiver)}\nmodulePath=${moduleName}\nsignatureStatus=${signatureStatus}\ndiagnostic=${diagnostic}"
 }
 
 private func cangjieSourceSymbolAliases(symbolKey: String, moduleName: String, receiver: String): String {
@@ -391,13 +391,10 @@ private func cangjieSourceSymbolImports(content: String): ArrayList<String> {
     imports
 }
 
-private func cangjieSourceBestImport(imports: ArrayList<String>, moduleName: String): String {
-    for (line in imports) {
-        if (line.contains(moduleName)) {
-            return line
-        }
-    }
-    if (imports.size > 0) { imports[0] } else { "" }
+private func cangjieSourceConsumerImport(moduleName: String): String {
+    // Implementation dependencies are not imports for consumers of this declaration.
+    if (moduleName == "" || moduleName == "default" || moduleName == "std.core") { "" }
+    else { "import ${moduleName}.*" }
 }
 
 private func cangjieSourceJoinImports(imports: ArrayList<String>): String {
