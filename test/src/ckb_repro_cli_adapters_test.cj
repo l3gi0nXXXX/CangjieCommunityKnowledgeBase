@@ -69,6 +69,8 @@ private class P234SnapshotDependency <: CkbQdrantSnapshotExecutor {
 
 private class P3SVCandidateRootSnapshotDependency <:
     CkbQdrantSnapshotExecutor {
+    private let pointCount: Int64
+    public init(pointCount!: Int64 = ckbReproReleaseRecordCount()) { this.pointCount = pointCount }
     public func execute(request: CkbQdrantSnapshotRequest):
         CkbQdrantSnapshotResponse {
         let out = CkbQdrantSnapshotResponse()
@@ -77,11 +79,30 @@ private class P3SVCandidateRootSnapshotDependency <:
             "{\"title\":\"Qdrant\",\"version\":\"1.18.0\",\"commit\":\"fixture\"}".toArray()
         } else {
             ("{\"result\":{\"status\":\"green\"," +
-            "\"points_count\":${ckbReproReleaseRecordCount()}," +
+            "\"points_count\":${this.pointCount}," +
             "\"config\":{\"params\":{\"vectors\":{" +
             "\"size\":1024,\"distance\":\"Cosine\"}}}}}").toArray()
         }
         out
+    }
+}
+
+private class P3SVCandidateVectorReader <: CkbP3RemoteVectorReader {
+    private let store: FileKnowledgeStore
+    public init(store: FileKnowledgeStore) { this.store = store }
+    public func load(collection: String, dimension: Int64): VectorBackup {
+        let backup = VectorBackup(); backup.collection = collection
+        let snapshot = this.store.loadActiveSnapshot()
+        backup.valid = snapshot.valid; backup.diagnostic = "ok"
+        for (source in snapshot.activeIndex) {
+            let record = VectorRecord()
+            record.id = source.sourceId; record.pointId = ckbVectorPointId(source)
+            record.title = source.title; record.chunk = source.chunk; record.citation = source.citation
+            record.metadata = source.metadata
+            for (_ in 0..dimension) { record.vector.add(0.1) }
+            backup.records.add(record)
+        }
+        backup
     }
 }
 
@@ -478,13 +499,17 @@ public class CkbReproCliAdaptersTest {
         let canonicalFixture = Path(canonicalize(fixture).toString())
         let candidateRoot = canonicalFixture.join("candidate")
         Directory.create(candidateRoot, recursive: false)
-        let store = p3SvWriteCandidateStore(candidateRoot.toString())
+        let store = p3SvWriteCandidateStore(candidateRoot.toString(), vectorCount: 1)
         let provider = ckbReproP3FilesystemVerificationProvider(
             candidateRoot.toString(), CkbPortablePathContext())
         @Expect(provider.logicalReady(), true)
         @Expect(provider.visibleRuntimeInput().rawRecords.size, 1)
 
-        let logical = p234LogicalManifest()
+        let logical = p234LogicalManifest(); logical.vectorCount = 1
+        let updatedLogical = buildCkbLogicalSnapshotManifest(logical)
+        @Expect(updatedLogical.ok, true)
+        logical.manifestHash = updatedLogical.manifestHash
+        let remoteReader = P3SVCandidateVectorReader(store)
         let logicalPath = canonicalFixture.join("logical.json")
         File.writeTo(logicalPath,
             renderCkbLogicalSnapshotManifest(logical).toArray())
@@ -499,16 +524,17 @@ public class CkbReproCliAdaptersTest {
         manifest.snapshotSha256 = p234Hash("snapshot")
         manifest.logicalManifestHash = logical.manifestHash
         manifest.vectorProofHash = logical.p3VectorProofHash
-        manifest.payloadCanonicalHash = p234Hash("payload")
+        manifest.payloadCanonicalHash = ckbPortableVectorPayloadCanonicalHash(remoteReader.load(logical.vectorCollection, 1024).records)
         let built = buildCkbQdrantSnapshotManifest(manifest)
         @Expect(built.ok, true)
         let manifestPath = canonicalFixture.join("manifest.json")
         File.writeTo(manifestPath, built.canonicalJson.toArray())
         let adapter: CkbP3CliAdapter = CkbP3ProductionAdapter("verify",
             None, Some<CkbQdrantSnapshotExecutor>(
-                P3SVCandidateRootSnapshotDependency()), None,
+                P3SVCandidateRootSnapshotDependency(pointCount: 1)), None,
             Some<CkbP3VerificationInputProvider>(provider),
-            CkbReleasePathPolicy(), None, None)
+            CkbReleasePathPolicy(), None, None,
+            remoteVectorReader: Some<CkbP3RemoteVectorReader>(remoteReader))
         let result = executeCkbP3CliAdapter([
             "ckb-qdrant-snapshot", "verify", "--endpoint", "http://127.0.0.1:1",
             "--collection", logical.vectorCollection, "--candidate-root",
@@ -1064,7 +1090,8 @@ private func p234LogicalManifest(): CkbLogicalSnapshotManifest {
     value
 }
 
-private func p3SvWriteCandidateStore(root: String, missingVectors!: Bool = false): FileKnowledgeStore {
+private func p3SvWriteCandidateStore(root: String, missingVectors!: Bool = false,
+    vectorCount!: Int64 = ckbReproReleaseRecordCount()): FileKnowledgeStore {
     let store = FileKnowledgeStore(root)
     let version = "portable-资料🙂-v1"
     let raw = RawRecord()
@@ -1092,7 +1119,7 @@ private func p3SvWriteCandidateStore(root: String, missingVectors!: Bool = false
     status.storage.normalizedCount = 1
     status.storage.indexCount = 1
     status.storage.textIndexCount = 1
-    status.storage.vectorIndexCount = if (missingVectors) { 0 } else { ckbReproReleaseRecordCount() }
+    status.storage.vectorIndexCount = if (missingVectors) { 0 } else { vectorCount }
     status.storage.vectorBackend = "qdrant"
     status.storage.vectorState = if (missingVectors) { EmbeddingProviderState.DEGRADED }
         else { EmbeddingProviderState.READY }

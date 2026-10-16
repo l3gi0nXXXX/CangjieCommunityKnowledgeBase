@@ -41,7 +41,7 @@
     {"path":"src/mcp_http.cj","status":"present","sha256":"sha256:3e2c558698028d3bc94da6325333eb0544347c5a8cf5e738fd4fdaeb0514df57"},
     {"path":"src/ckb_repro_manifest.cj","status":"present","sha256":"sha256:2fb615928d04fbfcf302120ce68678ae0d5e40fc844fadb33bb1787ebf5920f2"},
     {"path":"src/ckb_repro_release.cj","status":"present","sha256":"sha256:a55baece643033e45c88ca7c69e7b51addfba1266309d66a8a9504f19364c8e0"},
-    {"path":"src/ckb_qdrant_snapshot.cj","status":"present","sha256":"sha256:a78f66a2defd08e5bc4d56540d438cb0233c1f642717858384050f2b337eab7b"},
+    {"path":"src/ckb_qdrant_snapshot.cj","status":"present","sha256":"sha256:4b71accfa586a5f54b16425e12a78bc80e38ce9cf245dc7c3a329f727842337e"},
     {"path":"src/ckb_retrieval_parity.cj","status":"present","sha256":"sha256:43a4c4d94a2ee85a2c1b0985d85c18c091467bddfe4bacc56bd40de73047f79b"},
     {"path":"src/ckb_portable_vector_build.cj","status":"present","sha256":"sha256:b1c18f026284ee2a727d93bdd895161ad808694acffbcc3a33436a06b710b078"},
     {"path":"src/ckb_repro_build.cj","status":"present","sha256":"sha256:d11ceb600241be56ba9deab6f8d7b5ed7b857cecfc216e852a3722ed0ddda9c2"},

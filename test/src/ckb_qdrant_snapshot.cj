@@ -458,6 +458,26 @@ public func executeCkbP3CliAdapter(args: Array<String>, adapter: CkbP3CliAdapter
     out
 }
 
+// A new remote read is required for every verification; write-side caches
+// cannot serve as evidence that restored payloads match the frozen artifact.
+public interface CkbP3RemoteVectorReader {
+    func load(collection: String, dimension: Int64): VectorBackup
+}
+
+public class CkbP3NativeRemoteVectorReader <: CkbP3RemoteVectorReader {
+    private let endpoint: String
+    private let http: HttpRequestExecutor
+    public init(endpoint: String, http: HttpRequestExecutor) {
+        this.endpoint = endpoint; this.http = http
+    }
+    public func load(collection: String, dimension: Int64): VectorBackup {
+        let config = QdrantVectorStoreConfig()
+        config.endpoint = this.endpoint; config.dimensions = dimension
+        let remote = QdrantVectorStore(config, executor: this.http)
+        remote.backupWithDeadline(collection, ckbCoreNowMillis() + 300000)
+    }
+}
+
 public interface CkbP3VerificationInputProvider {
     func visibleInput(collection: String): CkbStudentVisiblePathInput
     func pathContext(collection: String): CkbPortablePathContext
@@ -538,6 +558,7 @@ public class CkbP3ProductionAdapter <: CkbP3CliAdapter {
     private let snapshotFileExecutor: ?CkbQdrantSnapshotFileExecutor
     private let parityBackend: ?CkbRetrievalParityBackend
     private let verificationProvider: ?CkbP3VerificationInputProvider
+    private let remoteVectorReader: ?CkbP3RemoteVectorReader
     private let pathPolicy: CkbReleasePathPolicy
     private let frozenLogicalManifest: ?CkbLogicalSnapshotManifest
     public init(vectorBackend: CkbPortableVectorBuildBackend,
@@ -545,13 +566,15 @@ public class CkbP3ProductionAdapter <: CkbP3CliAdapter {
         parityBackend: CkbRetrievalParityBackend,
         verificationProvider: CkbP3VerificationInputProvider,
         pathPolicy: CkbReleasePathPolicy,
-        snapshotFileExecutor!: ?CkbQdrantSnapshotFileExecutor = None) {
+        snapshotFileExecutor!: ?CkbQdrantSnapshotFileExecutor = None,
+        remoteVectorReader!: ?CkbP3RemoteVectorReader = None) {
         this.permittedMode = "all"
         this.vectorBackend = Some(vectorBackend)
         this.snapshotExecutor = Some(snapshotExecutor)
         this.snapshotFileExecutor = snapshotFileExecutor
         this.parityBackend = Some(parityBackend)
         this.verificationProvider = Some(verificationProvider)
+        this.remoteVectorReader = remoteVectorReader
         this.pathPolicy = pathPolicy
         this.frozenLogicalManifest = None
     }
@@ -562,11 +585,13 @@ public class CkbP3ProductionAdapter <: CkbP3CliAdapter {
         verificationProvider: ?CkbP3VerificationInputProvider,
         pathPolicy: CkbReleasePathPolicy,
         snapshotFileExecutor: ?CkbQdrantSnapshotFileExecutor,
-        frozenLogicalManifest: ?CkbLogicalSnapshotManifest) {
+        frozenLogicalManifest: ?CkbLogicalSnapshotManifest,
+        remoteVectorReader!: ?CkbP3RemoteVectorReader = None) {
         this.permittedMode = permittedMode; this.vectorBackend = vectorBackend
         this.snapshotExecutor = snapshotExecutor
         this.parityBackend = parityBackend
         this.verificationProvider = verificationProvider
+        this.remoteVectorReader = remoteVectorReader
         this.pathPolicy = pathPolicy
         this.snapshotFileExecutor = snapshotFileExecutor
         this.frozenLogicalManifest = frozenLogicalManifest
@@ -765,12 +790,39 @@ public class CkbP3ProductionAdapter <: CkbP3CliAdapter {
         let request = CkbQdrantSnapshotRequest(); request.method = "GET"
         request.path = "/collections/${options.collection}"
         let response = snapshotExecutor.execute(request)
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+            out.diagnostic = "qdrant_snapshot_status_unavailable"; return out
+        }
         let status = parseCkbQdrantRestoredStatus(response.bodyBytes,
-            options.collection, manifest[1].payloadCanonicalHash)
+            options.collection, "")
         if (!status[0].ok) { out.diagnostic = status[0].diagnostic; return out }
+        let reader = match (this.remoteVectorReader) {
+            case Some(value) => value
+            case None => out.diagnostic = "p3_remote_vector_reader_required"; return out
+        }
+        let backup = reader.load(options.collection, manifest[1].dimension)
+        if (!backup.valid) {
+            out.diagnostic = if (backup.diagnostic == "") {
+                "qdrant_remote_payload_read_failed"
+            } else { backup.diagnostic }
+            return out
+        }
+        if (backup.collection != options.collection) {
+            out.diagnostic = "qdrant_payload_collection_mismatch"; return out
+        }
+        if (backup.records.size != manifest[1].points) {
+            out.diagnostic = "qdrant_payload_count_mismatch"; return out
+        }
+        for (record in backup.records) {
+            if (record.vector.size != manifest[1].dimension) {
+                out.diagnostic = "qdrant_payload_dimension_mismatch"; return out
+            }
+        }
+        status[1].payloadCanonicalHash = ckbPortableVectorPayloadCanonicalHash(backup.records)
+        let visible = verificationProvider.visibleInput(options.collection)
+        for (record in backup.records) { visible.vectorRecords.add(record) }
         let verified = verifyRestoredCkbQdrantSnapshot(status[1], manifest[1], logical[1],
-            verificationProvider.visibleInput(options.collection),
-            verificationProvider.pathContext(options.collection))
+            visible, verificationProvider.pathContext(options.collection))
         out.ok = verified.ok; out.diagnostic = verified.diagnostic
         out.summary = "collection=${options.collection} points=${status[1].count} " +
             "dimension=${status[1].dimension}"; out
@@ -826,21 +878,24 @@ public func newCkbP3BusinessProductionAdapter(embeddingProvider: EmbeddingProvid
     parityBackend: CkbRetrievalParityBackend,
     pathPolicy: CkbReleasePathPolicy,
     deadlineAtMillis!: Int64 = 0,
-    snapshotFileExecutor!: ?CkbQdrantSnapshotFileExecutor = None): CkbP3CliAdapter {
+    snapshotFileExecutor!: ?CkbQdrantSnapshotFileExecutor = None,
+    remoteVectorReader!: ?CkbP3RemoteVectorReader = None): CkbP3CliAdapter {
     CkbP3ProductionAdapter(
         CkbPortableVectorProductionBackend(embeddingProvider, candidateStore, vectorStore,
             pathContext, deadlineAtMillis: deadlineAtMillis),
         snapshotExecutor, parityBackend,
         CkbStoreVerificationInputProvider(candidateStore, pathContext),
-        pathPolicy, snapshotFileExecutor: snapshotFileExecutor)
+        pathPolicy, snapshotFileExecutor: snapshotFileExecutor,
+        remoteVectorReader: remoteVectorReader)
 }
 
 public func newCkbP3ProductionAdapter(vectorBackend: CkbPortableVectorBuildBackend,
     snapshotExecutor: CkbQdrantSnapshotExecutor, parityBackend: CkbRetrievalParityBackend,
     verificationProvider: CkbP3VerificationInputProvider,
-    pathPolicy: CkbReleasePathPolicy): CkbP3CliAdapter {
+    pathPolicy: CkbReleasePathPolicy,
+    remoteVectorReader!: ?CkbP3RemoteVectorReader = None): CkbP3CliAdapter {
     CkbP3ProductionAdapter(vectorBackend, snapshotExecutor, parityBackend,
-        verificationProvider, pathPolicy)
+        verificationProvider, pathPolicy, remoteVectorReader: remoteVectorReader)
 }
 
 public func newCkbP3RuntimeProductionAdapter(
@@ -861,7 +916,9 @@ public func newCkbP3RuntimeProductionAdapter(
     newCkbP3BusinessProductionAdapter(embeddingProvider, candidateStore,
         vectorStore, pathContext, control, parity, pathPolicy,
         deadlineAtMillis: deadlineAtMillis,
-        snapshotFileExecutor: files)
+        snapshotFileExecutor: files,
+        remoteVectorReader: Some<CkbP3RemoteVectorReader>(
+            CkbP3NativeRemoteVectorReader(snapshotEndpoint, http)))
 }
 
 public func newCkbP3RuntimeVectorBuildAdapter(
@@ -884,14 +941,15 @@ public func newCkbP3RuntimeSnapshotAdapter(mode: String,
     snapshotEndpoint: String, runtime: CkbRuntimeConfig,
     pathPolicy: CkbReleasePathPolicy): CkbP3CliAdapter {
     let transport = ckbNativeHttpAdapterConfigFromRuntime(runtime, true)
-    let control = CkbQdrantSnapshotHttpExecutor(snapshotEndpoint,
-        NativeHttpRequestExecutor(transport))
+    let http = NativeHttpRequestExecutor(transport)
+    let control = CkbQdrantSnapshotHttpExecutor(snapshotEndpoint, http)
     CkbP3ProductionAdapter(mode, None,
         Some<CkbQdrantSnapshotExecutor>(control), None,
         verificationProvider, pathPolicy,
         Some<CkbQdrantSnapshotFileExecutor>(
             CkbNativeQdrantSnapshotFileExecutor(snapshotEndpoint, transport)),
-        None)
+        None, remoteVectorReader: Some<CkbP3RemoteVectorReader>(
+            CkbP3NativeRemoteVectorReader(snapshotEndpoint, http)))
 }
 
 public func newCkbP3RuntimeParityAdapter(restEndpoint: String,
