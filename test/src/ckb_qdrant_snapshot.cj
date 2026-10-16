@@ -597,6 +597,9 @@ public class CkbP3ProductionAdapter <: CkbP3CliAdapter {
         let store = FileKnowledgeStore(options.candidateRoot)
         let pointer = store.loadActiveSnapshotPointer(); let metadata = store.loadMetadataStatus()
         if (!pointer.valid || !metadata.valid) { out.diagnostic = "portable_vector_candidate_invalid"; return out }
+        let candidateBinding = validateCkbPortableP4CandidateBinding(
+            store.loadActiveSnapshot(), metadata, buildProof[1])
+        if (!candidateBinding.ok) { out.diagnostic = candidateBinding.diagnostic; return out }
         let buildOptions = CkbPortableVectorBuildOptions()
         buildOptions.candidateVersion = pointer.activeVersion
         buildOptions.p4PortableProofHash = buildProof[1].preservationHash
@@ -1034,7 +1037,7 @@ public func parseCkbPortableVectorProofBytes(bytes: Array<UInt8>):
         return (ckbP3ContractFailure("portable_vector_proof_hash_mismatch"), proof)
     }
     if (!ckbQdrantSnapshotCollectionValid(proof.collection) ||
-        proof.count != ckbReproReleaseRecordCount() ||
+        proof.count <= 0 ||
         proof.dimension != 1024 || proof.distance.toAsciiLower() != "cosine") {
         return (ckbP3ContractFailure("portable_vector_proof_invalid"), proof)
     }
@@ -1075,6 +1078,13 @@ private func ckbP3LoadBuildProof(candidateRoot: String):
     }
     if (proof.preservationHash != ckbReproBuildPreservationHash(proof)) {
         return (ckbP3ContractFailure("p4_proof_hash_mismatch"), proof)
+    }
+    let canonical = try { parseCkbReproBuildProof(read[1].toArray()) }
+        catch (_: Exception) {
+            return (ckbP3ContractFailure("p4_proof_invalid"), proof)
+        }
+    if (!canonical[0].ok || canonical[1].excludedCount < 0) {
+        return (ckbP3ContractFailure("p4_proof_invalid"), proof)
     }
     (ckbP3ContractSuccess(), proof)
 }
@@ -1559,7 +1569,7 @@ private func ckbQdrantSnapshotValidateStructure(
         return ckbQdrantSnapshotFailure(
             "qdrant_snapshot_minor_version_mismatch")
     }
-    if (manifest.points != ckbReproReleaseRecordCount()) {
+    if (manifest.points <= 0) {
         return ckbQdrantSnapshotFailure("qdrant_snapshot_points_mismatch")
     }
     if (manifest.dimension != 1024) {

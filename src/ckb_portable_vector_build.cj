@@ -3,7 +3,29 @@ package cangjie_community_knowledge_base
 import std.collection.ArrayList
 import std.sort.*
 
+// Historical release metadata; current builds bind counts to their P4 proof.
 public func ckbReproReleaseRecordCount(): Int64 { 7818 }
+
+private func ckbPortableP4ProofValid(proof: CkbReproBuildProof): Bool {
+    try {
+        proof.excludedCount >= 0 &&
+            parseCkbReproBuildProof(renderCkbReproBuildProof(proof).toArray())[0].ok
+    } catch (_: Exception) { false }
+}
+
+public func validateCkbPortableP4CandidateBinding(snapshot: ActiveSnapshot,
+    metadata: StoreMetadataStatus, proof: CkbReproBuildProof): CkbReproContractResult {
+    let count = proof.selectedCount
+    if (!ckbPortableP4ProofValid(proof) || !snapshot.valid || !metadata.valid ||
+        snapshot.activeVersion != proof.candidateVersion ||
+        metadata.activeVersion != proof.candidateVersion ||
+        snapshot.rawRecords.size != count || snapshot.normalizedRecords.size != count ||
+        snapshot.activeIndex.size != count || metadata.rawCount != count ||
+        metadata.normalizedCount != count || metadata.indexCount != count) {
+        return ckbPortableVectorFailure("portable_vector_p4_candidate_mismatch")
+    }
+    ckbPortableVectorSuccess()
+}
 
 public class CkbPortableVectorBuildOptions {
     public var candidateVersion: String = ""
@@ -254,7 +276,8 @@ public func validateCkbPortableVectorBuildInputs(
         return ckbPortableVectorFailure(
             "portable_vector_runtime_state_invalid")
     }
-    if (!ckbPortableVectorHashValid(options.p4PortableProofHash) ||
+    if (!ckbPortableP4ProofValid(p4Proof) ||
+        !ckbPortableVectorHashValid(options.p4PortableProofHash) ||
         p4Proof.preservationHash != options.p4PortableProofHash ||
         p4Proof.candidateVersion != options.candidateVersion) {
         return ckbPortableVectorFailure(
@@ -324,7 +347,7 @@ public func buildCkbPortableReferenceVectors(
         result.diagnostic = "portable_vector_collection_mismatch"
         return result
     }
-    if (evidence.count != ckbReproReleaseRecordCount()) {
+    if (evidence.count != p4Proof.selectedCount) {
         backend.deleteCollection(collection)
         result.diagnostic = "portable_vector_count_mismatch"
         return result

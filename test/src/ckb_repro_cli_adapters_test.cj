@@ -42,9 +42,12 @@ private class P234P3CliFake <: CkbP3CliAdapter {
 }
 
 private class P234VectorDependency <: CkbPortableVectorBuildBackend {
+    public var createCalls: Int64 = 0
     public func collectionExists(collection: String): Bool { false }
     public func createEmpty(collection: String, dimension: Int64,
-        distance: String): CkbReproContractResult { CkbReproContractResult() }
+        distance: String): CkbReproContractResult {
+        this.createCalls += 1; CkbReproContractResult()
+    }
     public func stagedRebuild(collection: String): CkbPortableVectorBuildEvidence {
         CkbPortableVectorBuildEvidence()
     }
@@ -166,6 +169,34 @@ private class P234PromotionDependency <: CkbPortablePromotionBackend {
 
 @Test
 public class CkbReproCliAdaptersTest {
+    @TestCase
+    public func p3BuildRejectsMismatchedP4CandidateBeforeBackend(): Unit {
+        let root = Path("target/p3-count-binding-cli")
+        if (exists(root)) { remove(root, recursive: true) }
+        Directory.create(root, recursive: true)
+        let canonical = canonicalize(root)
+        try {
+            let store = p3SvWriteCandidateStore(canonical.join("store").toString(), missingVectors: true)
+            let pointer = ckbActiveSnapshotPointerIdentityHash(store.loadActiveSnapshotPointer())
+            let proof = p3CountBoundBuildProof(count: 2, version: store.loadActiveSnapshot().activeVersion)
+            File.writeTo(Path(store.rootPath()).join("repro-build-proof.json"),
+                renderCkbReproBuildProof(proof).toArray())
+            let environment = canonical.join("environment.json")
+            File.writeTo(environment, renderCkbReproEnvironmentLock(p6FrozenEnvironment()).toArray())
+            let output = canonical.join("vector-proof.json")
+            let backend = P234VectorDependency()
+            let adapter = newCkbP3ProductionAdapter(backend, P234SnapshotDependency(),
+                P234ParityDependency(), P234VerificationDependency(), CkbReleasePathPolicy())
+            let options = parseCkbP3CliOptions(["ckb-portable-vector-build", "--candidate-root", store.rootPath(),
+                "--environment-lock", environment.toString(), "--output-proof", output.toString()])
+            @Expect(options.diagnostic, "ok")
+            @Expect(adapter.execute(options).diagnostic, "portable_vector_p4_candidate_mismatch")
+            @Expect(backend.createCalls, 0)
+            @Expect(exists(output), false)
+            @Expect(ckbActiveSnapshotPointerIdentityHash(store.loadActiveSnapshotPointer()), pointer)
+        } finally { remove(root, recursive: true) }
+    }
+
     @TestCase
     public func r6O1aPos01ParityBuildPersistsCanonicalManifest(): Unit {
         let root = Path("target/r6-o1a-parity")
@@ -1033,7 +1064,7 @@ private func p234LogicalManifest(): CkbLogicalSnapshotManifest {
     value
 }
 
-private func p3SvWriteCandidateStore(root: String): FileKnowledgeStore {
+private func p3SvWriteCandidateStore(root: String, missingVectors!: Bool = false): FileKnowledgeStore {
     let store = FileKnowledgeStore(root)
     let version = "portable-资料🙂-v1"
     let raw = RawRecord()
@@ -1061,9 +1092,11 @@ private func p3SvWriteCandidateStore(root: String): FileKnowledgeStore {
     status.storage.normalizedCount = 1
     status.storage.indexCount = 1
     status.storage.textIndexCount = 1
-    status.storage.vectorIndexCount = ckbReproReleaseRecordCount()
+    status.storage.vectorIndexCount = if (missingVectors) { 0 } else { ckbReproReleaseRecordCount() }
     status.storage.vectorBackend = "qdrant"
-    status.storage.vectorState = EmbeddingProviderState.READY
+    status.storage.vectorState = if (missingVectors) { EmbeddingProviderState.DEGRADED }
+        else { EmbeddingProviderState.READY }
+    if (missingVectors) { status.storage.vectorDegradedReason = "vector_snapshot_missing" }
     status.storage.vectorCollection = "portable-v1"
     status.storage.vectorActiveCollection = "portable-v1"
     status.storage.vectorCandidateCollection = "portable-v1-candidate"

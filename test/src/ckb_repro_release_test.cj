@@ -192,6 +192,35 @@ private class P2FakeArchiveBackend <: CkbReleaseArchiveBackend {
 @Test
 public class CkbReproReleaseTest {
     @TestCase
+    public func p3DerivedLogicalProofBindsP4CountsToCandidate(): Unit {
+        let root = p2Root("derived-count-binding")
+        try {
+            let store = p2CommittedStore("${root}/store")
+            let snapshot = store.loadActiveSnapshot()
+            let proof = p3CountBoundBuildProof(count: 1, version: p2Version())
+            let vector = CkbPortableVectorProof()
+            vector.collection = "portable_vectors"; vector.candidateVersion = p2Version()
+            vector.p4PortableProofHash = proof.preservationHash
+            vector.qdrantImageDigest = p2Hash("image")
+            vector.embeddingProvider = "synthetic"; vector.embeddingModel = "fixture"
+            vector.count = 1; vector.dimension = 1024; vector.distance = "Cosine"
+            vector.payloadCanonicalHash = p2Hash("payload")
+            vector.vectorProofHash = ckbPortableVectorProofHash(vector)
+            let clean = p2CountBoundCleanManifest(snapshot)
+            @Expect(validateCkbPortableCleanManifest(clean, snapshot, p2Version())[0].ok, true)
+            @Expect(buildCkbPortableLogicalProof(store, proof, vector, clean, CkbPortablePathContext()).ok, true)
+            let wrong = p3CountBoundBuildProof(count: 2, version: p2Version())
+            vector.count = 2; vector.p4PortableProofHash = wrong.preservationHash
+            vector.vectorProofHash = ckbPortableVectorProofHash(vector)
+            @Expect(buildCkbPortableLogicalProof(store, wrong, vector, clean, CkbPortablePathContext()).ok, false)
+            vector.count = 1; vector.p4PortableProofHash = proof.preservationHash
+            vector.vectorProofHash = ckbPortableVectorProofHash(vector)
+            proof.selectedCount = 2
+            @Expect(buildCkbPortableLogicalProof(store, proof, vector, clean, CkbPortablePathContext()).ok, false)
+        } finally { remove(Path(root), recursive: true) }
+    }
+
+    @TestCase
     public func p2Bnd02LogicalProofCliHasExplicitInputs(): Unit {
         let parsed = parseCkbReleaseCliOptions(["ckb-logical-proof",
             "--store-root", "/candidate", "--build-proof", "/p4.json",
@@ -678,18 +707,15 @@ public class CkbReproReleaseTest {
         let root = p2Root("typed-proofs")
         let logicalPath = "${root}/logical.json"
         let vectorPath = "${root}/vector.json"
-        let version = p2Version(); let p4Hash = p2Hash("p4-real")
+        let version = p2Version()
+        let p4Proof = p3CountBoundBuildProof(version: version)
+        let p4Hash = p4Proof.preservationHash
         let buildOptions = CkbPortableVectorBuildOptions()
         buildOptions.candidateVersion = version
         buildOptions.p4PortableProofHash = p4Hash
         buildOptions.runtimeVectorState = "DEGRADED"
         buildOptions.runtimeVectorDegradedReason = "vector_snapshot_missing"
         buildOptions.runtimeVectorCount = 0
-        let p4Proof = CkbReproBuildProof()
-        p4Proof.logicalReady = true; p4Proof.diagnostic = "ok"
-        p4Proof.vectorState = "DEGRADED"; p4Proof.vectorCount = 0
-        p4Proof.candidateVersion = version
-        p4Proof.preservationHash = p4Hash
         let environment = CkbReproEnvironmentLock()
         environment.identityStatus = "frozen"
         environment.qdrantImageDigest = p2Hash("real-image")
@@ -812,6 +838,20 @@ public class CkbReproReleaseTest {
             "transactions/tx/raw/doc/atom-7499.ckb"), true)
         @Expect(rendered.toArray().size > 1000000, true)
     }
+}
+
+private func p2CountBoundCleanManifest(snapshot: ActiveSnapshot): Array<UInt8> {
+    let consistency = ckbCleanCandidateConsistencyDiagnostic(snapshot.rawRecords,
+        snapshot.normalizedRecords, snapshot.activeIndex, p2Version())
+    let body = "{\"schemaVersion\":\"ckb-clean-candidate-v1\",\"ok\":true," +
+        "\"versionHash\":\"${p2Hash(p2Version())}\",\"rawCount\":${snapshot.rawRecords.size}," +
+        "\"normalizedCount\":${snapshot.normalizedRecords.size},\"activeCount\":${snapshot.activeIndex.size}," +
+        "\"historicalRemoved\":0,\"candidateChecksum\":\"${consistency.candidateChecksum}\"," +
+        "\"authorityHash\":\"${p2Hash("authority")}\",\"auditEvidenceHash\":\"${p2Hash("audit")}\"," +
+        "\"materializationManifestEvidenceHash\":\"${p2BareHash("material")}\"," +
+        "\"immutableManifestHash\":\"${p2Hash("immutable")}\",\"rawEvidenceHash\":\"${p2BareHash("raw")}\"," +
+        "\"normalizedEvidenceHash\":\"${p2BareHash("normalized")}\",\"batchCount\":1"
+    (body + ",\"evidenceHash\":\"${p2Hash(body + "}")}\"}\n").toArray()
 }
 
 private func p2Manifest(): CkbLogicalSnapshotManifest {

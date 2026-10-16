@@ -100,12 +100,17 @@ public func buildCkbPortableLogicalProof(store: FileKnowledgeStore,
         buildProof.preservationHash != ckbReproBuildPreservationHash(buildProof) ||
         vectorProof.candidateVersion != buildProof.candidateVersion ||
         vectorProof.p4PortableProofHash != buildProof.preservationHash ||
-        vectorProof.count != ckbReproReleaseRecordCount() ||
+        vectorProof.count != buildProof.selectedCount ||
+        vectorProof.vectorProofHash != ckbPortableVectorProofHash(vectorProof) ||
         vectorProof.dimension != 1024) {
         out.diagnostic = "portable_logical_proof_identity_mismatch"; return out
     }
     let snapshot = store.loadActiveSnapshot()
     let metadata = store.loadMetadataStatus()
+    let candidateBinding = validateCkbPortableP4CandidateBinding(snapshot, metadata, buildProof)
+    if (!candidateBinding.ok) {
+        out.diagnostic = "portable_logical_proof_identity_mismatch"; return out
+    }
     let binding = validateCkbPortableVectorCandidateBinding(snapshot, metadata,
         buildProof.candidateVersion, vectorProof.collection, vectorProof.count,
         vectorProof.dimension)

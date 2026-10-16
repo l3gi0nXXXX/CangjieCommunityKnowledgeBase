@@ -75,6 +75,65 @@ private class P3VectorSnapshotExecutor <: CkbQdrantSnapshotExecutor {
 @Test
 public class CkbPortableVectorBuildTest {
     @TestCase
+    public func p3DerivedCountsFollowCanonicalP4Proof(): Unit {
+        for (count in [Int64(2), Int64(7818), Int64(7819)]) {
+            let proof = p3CountBoundBuildProof(count: count)
+            @Expect(parseCkbReproBuildProof(renderCkbReproBuildProof(proof).toArray())[0].ok, true)
+            let options = p3VectorOptions()
+            options.p4PortableProofHash = proof.preservationHash
+            let backend = P3FakeVectorBuildBackend(); backend.count = count
+            let result = buildCkbPortableReferenceVectors(options, proof, p3Environment(), backend)
+            @Expect(result.ready, true)
+            @Expect(result.proof.count, count)
+            @Expect(backend.created, 1)
+            @Expect(backend.deleted, 0)
+        }
+    }
+
+    @TestCase
+    public func p3P4CountTamperingStopsBeforeCreate(): Unit {
+        for (kind in ["tampered", "zero", "negative", "invalid-source", "negative-excluded", "overflow"]) {
+            let proof = p3BuildProof()
+            if (kind == "tampered") { proof.selectedCount += 1 }
+            else if (kind == "zero") {
+                proof.selectedCount = 0; proof.typedCount = 0
+                proof.preservationHash = ckbReproBuildPreservationHash(proof)
+            } else if (kind == "negative") {
+                proof.selectedCount = -1; proof.typedCount = -1
+                proof.preservationHash = ckbReproBuildPreservationHash(proof)
+            } else if (kind == "negative-excluded") {
+                proof.excludedCount = -1; proof.selectedCount += 2
+                proof.preservationHash = ckbReproBuildPreservationHash(proof)
+            } else if (kind == "overflow") {
+                proof.typedCount = 9223372036854775807
+                proof.rawCount = 9223372036854775807
+                proof.preservationHash = ckbReproBuildPreservationHash(proof)
+            } else {
+                proof.sourceLockHash = "invalid"
+                proof.preservationHash = ckbReproBuildPreservationHash(proof)
+            }
+            let options = p3VectorOptions(); options.p4PortableProofHash = proof.preservationHash
+            let backend = P3FakeVectorBuildBackend()
+            @Expect(buildCkbPortableReferenceVectors(options, proof, p3Environment(), backend).ready, false)
+            @Expect(backend.created, 0)
+            @Expect(backend.deleted, 0)
+        }
+    }
+
+    @TestCase
+    public func p3DerivedBackendCountsMustMatchCurrentP4(): Unit {
+        let proof = p3CountBoundBuildProof(count: 2)
+        for (count in [Int64(1), Int64(3)]) {
+            let options = p3VectorOptions(); options.p4PortableProofHash = proof.preservationHash
+            let backend = P3FakeVectorBuildBackend(); backend.count = count
+            @Expect(buildCkbPortableReferenceVectors(options, proof, p3Environment(), backend).diagnostic,
+                "portable_vector_count_mismatch")
+            @Expect(backend.created, 1)
+            @Expect(backend.deleted, 1)
+        }
+    }
+
+    @TestCase
     public func p3Pos02LockedLogicalCandidateBuildsReferenceVectors(): Unit {
         let backend = P3FakeVectorBuildBackend()
         let result = buildCkbPortableReferenceVectors(
@@ -254,7 +313,7 @@ public class CkbPortableVectorBuildTest {
 private func p3VectorOptions(): CkbPortableVectorBuildOptions {
     let value = CkbPortableVectorBuildOptions()
     value.candidateVersion = "portable-v1"
-    value.p4PortableProofHash = p3VectorHash("p4")
+    value.p4PortableProofHash = p3BuildProof().preservationHash
     value.runtimeVectorState = "DEGRADED"
     value.runtimeVectorDegradedReason = "vector_snapshot_missing"
     value.runtimeVectorCount = 0
@@ -263,14 +322,7 @@ private func p3VectorOptions(): CkbPortableVectorBuildOptions {
 }
 
 private func p3BuildProof(): CkbReproBuildProof {
-    let value = CkbReproBuildProof()
-    value.logicalReady = true
-    value.diagnostic = "ok"
-    value.vectorState = "DEGRADED"
-    value.vectorCount = 0
-    value.candidateVersion = "portable-v1"
-    value.preservationHash = p3VectorHash("p4")
-    value
+    p3CountBoundBuildProof()
 }
 
 private func p3Environment(): CkbReproEnvironmentLock {

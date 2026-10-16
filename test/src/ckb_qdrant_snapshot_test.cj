@@ -51,6 +51,37 @@ private class P3FakeSnapshotExecutor <: CkbQdrantSnapshotExecutor {
 @Test
 public class CkbQdrantSnapshotTest {
     @TestCase
+    public func p3DerivedSnapshotCountsRemainCrossBound(): Unit {
+        for (count in [Int64(1), Int64(7817), Int64(7819)]) {
+            let manifest = p3Manifest(p3Hash("snapshot")); manifest.points = count
+            @Expect(buildCkbQdrantSnapshotManifest(manifest).ok, true)
+            let logical = p3LogicalManifest(); logical.vectorCount = count
+            let status = p3Status(manifest.collection); status.count = count
+            @Expect(verifyRestoredCkbQdrantSnapshot(status, manifest, logical,
+                p3PathInput(), p3PathContext()).ok, true)
+            status.count += 1
+            @Expect(verifyRestoredCkbQdrantSnapshot(status, manifest, logical,
+                p3PathInput(), p3PathContext()).diagnostic, "qdrant_restored_status_mismatch")
+            status.count = count; logical.vectorCount += 1
+            @Expect(verifyRestoredCkbQdrantSnapshot(status, manifest, logical,
+                p3PathInput(), p3PathContext()).diagnostic, "qdrant_logical_manifest_mismatch")
+
+            let proof = CkbPortableVectorProof()
+            proof.collection = manifest.collection; proof.candidateVersion = "portable-v1"
+            proof.p4PortableProofHash = p3Hash("p4")
+            proof.qdrantImageDigest = manifest.imageDigest
+            proof.embeddingProvider = "synthetic"; proof.embeddingModel = "fixture"
+            proof.count = count; proof.dimension = 1024; proof.distance = "Cosine"
+            proof.payloadCanonicalHash = manifest.payloadCanonicalHash
+            proof.vectorProofHash = ckbPortableVectorProofHash(proof)
+            @Expect(parseCkbPortableVectorProofBytes(renderCkbPortableVectorProof(proof).toArray())[0].ok, true)
+            proof.count += 1
+            @Expect(parseCkbPortableVectorProofBytes(renderCkbPortableVectorProof(proof).toArray())[0].diagnostic,
+                "portable_vector_proof_hash_mismatch")
+        }
+    }
+
+    @TestCase
     public func p3Ut01FakeCreateDownloadAndManifestRoundTrip(): Unit {
         let executor = P3FakeSnapshotExecutor()
         let identity = p3Identity()
@@ -88,7 +119,7 @@ public class CkbQdrantSnapshotTest {
     @TestCase
     public func p3Bnd01CountsDimensionsUnicodeAndBinaryAreFailClosed(): Unit {
         let valid = p3Manifest(p3Hash("snapshot"))
-        for (count in [Int64(7817), Int64(7819)]) {
+        for (count in [Int64(0), Int64(-1)]) {
             valid.points = count
             @Expect(buildCkbQdrantSnapshotManifest(valid).diagnostic,
                 "qdrant_snapshot_points_mismatch")
