@@ -367,7 +367,11 @@ public func ckbStudentContextValidationIdentityDiagnostic(contextRoot:String,can
         if(candidate.validationLevel!="student_validated"||candidate.candidateSetHash!=candidateSetHash||context.candidateSetHash!=candidateSetHash||ckbContextExecutionModeDiagnostic(candidate)!="ok"){return "student_validation_identity_invalid"}
         var count:Int64=0
         for(lane in [candidate.rules,candidate.skills]){for(file in lane.files){if(!file.path.endsWith("/execution.json")){continue};let execution=JsonValue.fromStr(file.content.trimAscii()).asObject();if(ckbContextString(execution,"providerIdentityHash")!=providerIdentityHash||ckbContextString(execution,"modelVersion")!=modelVersion){return "student_validation_identity_mismatch"};count+=1}}
-        if(count==0){"student_validation_identity_invalid"}else{"ok"}
+        // Frozen knowledge has no new Rule/Skill execution, but the caller's
+        // provider identity and model must still be well formed.
+        let knowledgeOnly = !candidate.rules.eligible && !candidate.skills.eligible &&
+            candidate.knowledge.eligible && ckbContextHash(providerIdentityHash) && modelVersion != ""
+        if(count==0 && !knowledgeOnly){"student_validation_identity_invalid"}else{"ok"}
     }catch(_:Exception){"student_validation_identity_invalid"}
 }
 private func ckbContextReadBaseVersion(rootPath:String):CkbContextBaseVersion {readStudentContextBundleV2(rootPath)}

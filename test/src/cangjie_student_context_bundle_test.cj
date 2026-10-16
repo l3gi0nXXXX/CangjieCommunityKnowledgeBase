@@ -1,7 +1,7 @@
 package cangjie_community_knowledge_base_test
 
 import std.collection.ArrayList
-import std.fs.{Directory, File, Path, canonicalize, exists}
+import std.fs.{Directory, File, Path, canonicalize, exists, remove}
 import std.process.launch
 import std.sort.*
 import std.time.DateTime
@@ -12,6 +12,55 @@ import stdx.encoding.json.*
 
 @Test
 public class CangjieStudentContextBundleTest {
+    @TestCase
+    public func knowledgeOnlyStudentIdentityDoesNotRequireInheritedExecutions(): Unit {
+        let provider = benchmarkGapSha256("knowledge-only-provider")
+        let model = "glm-test-model"
+        let base = s4PublishedStudentValidatedContext("knowledge-only-identity", provider, model)
+        let root = Path(base.contextRoot).parent
+        try {
+            let update = s3ProductionKnowledgeOnlyUpdateFixture(base)
+            let output = root.join("knowledge-only-context")
+            let bundle = compileAndPublishStudentContextBundle(root.toString(), "knowledge-only-v1",
+                update.candidate.toString(), update.approval.toString(), base.contextRoot,
+                update.manifest.toString(), update.store, output.toString(), false)
+            @Expect(bundle.diagnostic, "ok")
+            @Expect(bundle.ok, true)
+            let candidate = parseTeacherContextCandidateSetDirectoryV2(root.toString(), update.candidate.toString())
+            @Expect(!candidate.rules.eligible && !candidate.skills.eligible && candidate.knowledge.eligible, true)
+            @Expect(ckbStudentContextValidationIdentityDiagnostic(output.toString(), update.candidate.toString(),
+                candidate.candidateSetHash, provider, model), "ok")
+            for ((hash, version) in [("", model), ("invalid", model), (provider, "")]) {
+                @Expect(ckbStudentContextValidationIdentityDiagnostic(output.toString(), update.candidate.toString(),
+                    candidate.candidateSetHash, hash, version), "student_validation_identity_invalid")
+            }
+            @Expect(ckbStudentContextValidationIdentityDiagnostic(output.toString(), update.candidate.toString(),
+                benchmarkGapSha256("wrong-candidate"), provider, model), "student_validation_identity_invalid")
+            let reference = update.candidate.join("knowledge/knowledge-candidate-reference.json")
+            for (bytes in ["{\"broken\":[".toArray(), [UInt8(0), UInt8(255)]]) {
+                File.writeTo(reference, bytes)
+                @Expect(ckbStudentContextValidationIdentityDiagnostic(output.toString(), update.candidate.toString(),
+                    candidate.candidateSetHash, provider, model), "student_validation_identity_invalid")
+            }
+        } finally { remove(root, recursive: true) }
+    }
+
+    @TestCase
+    public func changedExecutionLanesStillRequireMatchingStudentIdentity(): Unit {
+        let provider = benchmarkGapSha256("execution-provider")
+        let model = "glm-test-model"
+        let fixture = s4PublishedStudentValidatedContext("execution-identity-scope", provider, model)
+        try {
+            @Expect(ckbStudentContextValidationIdentityDiagnostic(fixture.contextRoot, fixture.candidateRoot,
+                fixture.candidateSetHash, provider, model), "ok")
+            @Expect(ckbStudentContextValidationIdentityDiagnostic(fixture.contextRoot, fixture.candidateRoot,
+                fixture.candidateSetHash, benchmarkGapSha256("different-provider"), model),
+                "student_validation_identity_mismatch")
+            @Expect(ckbStudentContextValidationIdentityDiagnostic(fixture.contextRoot, fixture.candidateRoot,
+                fixture.candidateSetHash, provider, "different-model"), "student_validation_identity_mismatch")
+        } finally { remove(Path(fixture.contextRoot).parent, recursive: true) }
+    }
+
     @TestCase
     public func projectionKeepsLowerRankedContractsAndEnforcesWholePromptBudget(): Unit {
         let rules=ArrayList<CkbStudentRuleCandidate>()
@@ -1177,6 +1226,62 @@ private func s3ProductionUpdateFixture(baseFixture: S3ProductionContextFixture, 
     let approvalJson = "{\"schemaVersion\":\"teacher-student-context-approval-v2\",\"candidateSetHash\":\"${candidateHash}\",\"assetInventoryHash\":\"${inventory}\",\"rulesHash\":\"${benchmarkGapSha256(compiledRules.agentsMarkdown)}\",\"rulesTreeHash\":\"${rulesTree}\",\"skillsHash\":\"${s3ContextBundleJsonString(baseManifest, "skillProjectionHash")}\",\"skillsTreeHash\":\"${emptyTree}\",\"knowledgeCandidateHash\":\"${s3ContextBundleJsonString(baseReference, "knowledgeCandidateHash")}\",\"knowledgeTreeHash\":\"${emptyTree}\",\"sourceClosureHash\":\"${s3ContextBundleJsonString(genesisManifest, "sourceClosureHash")}\",\"protectedClosureHash\":\"${s3ContextBundleJsonString(genesisManifest, "protectedClosureHash")}\",\"combinationAuditHash\":\"${combination}\",\"decision\":\"approve\",\"reviewer\":\"synthetic-reviewer\",\"reason\":\"Synthetic derived update approved.\",\"approvedAtUtc\":\"2026-08-07T00:00:00Z\"}\n"
     File.writeTo(approval, approvalJson.toArray())
     S3ProductionContextFixture(baseFixture.allowed, candidate, approval, baseFixture.manifest, baseFixture.store)
+}
+
+private func s3ProductionKnowledgeOnlyUpdateFixture(base: S4StudentValidatedContextFixture): S3ProductionContextFixture {
+    let allowed = Path(base.contextRoot).parent
+    let original = Path(base.candidateRoot)
+    let candidate = allowed.join("knowledge-only-candidate")
+    for (lane in ["rules", "skills", "knowledge"]) { Directory.create(candidate.join(lane), recursive: true) }
+    s3CopyTree(original.join("audit"), candidate.join("audit"))
+    let reference = String.fromUtf8(File.readFrom(original.join("knowledge/knowledge-candidate-reference.json")))
+        .replace("\"assetLineage\":\"independent\"", "\"assetLineage\":\"humaneval_164_derived\"")
+    File.writeTo(candidate.join("knowledge/knowledge-candidate-reference.json"), reference.toArray())
+    let baseManifest = JsonValue.fromStr(String.fromUtf8(File.readFrom(
+        Path(base.contextRoot).join("student-context-manifest.json"))).trimAscii()).asObject()
+    let oldRaw = String.fromUtf8(File.readFrom(original.join("candidate-set-manifest.json"))).trimAscii()
+    let old = JsonValue.fromStr(oldRaw).asObject()
+    let knowledge = JsonValue.fromStr(reference.trimAscii()).asObject()
+    let empty = benchmarkGapSha256("")
+    let rulesHash = s3ContextBundleJsonString(baseManifest, "rulesHash")
+    let skillsHash = s3ContextBundleJsonString(baseManifest, "skillProjectionHash")
+    let knowledgeTree = benchmarkGapSha256(s3TreeInventory(candidate.join("knowledge")))
+    let inventory = benchmarkGapSha256(s3CandidateInventory(candidate))
+    let combination = benchmarkGapSha256(s3Part(rulesHash) + s3Part(skillsHash) +
+        s3Part(s3ContextBundleJsonString(knowledge, "knowledgeContentHash")) +
+        s3Part(s3ContextBundleJsonString(old, "sourceClosureHash")) +
+        s3Part(s3ContextBundleJsonString(old, "protectedClosureHash")))
+    var evidence = oldRaw.replace(",\"candidateSetHash\":\"${base.candidateSetHash}\"", "")
+        .replace("\"rulesEligible\":true", "\"rulesEligible\":false")
+        .replace("\"skillsEligible\":true", "\"skillsEligible\":false")
+    for ((key, value) in [("candidateSetId", "synthetic-knowledge-only"),
+        ("baseCompositeHash", s3ContextBundleJsonString(baseManifest, "compositeHash")),
+        ("classificationManifestHash", benchmarkGapSha256("synthetic-knowledge-classification")),
+        ("rulesHash", rulesHash), ("skillsHash", skillsHash),
+        ("rulesTreeHash", empty), ("skillsTreeHash", empty),
+        ("knowledgeAssetLineage", "humaneval_164_derived"),
+        ("knowledgeTreeHash", knowledgeTree), ("assetInventoryHash", inventory),
+        ("combinationAuditHash", combination)]) {
+        evidence = evidence.replace("\"${key}\":\"${s3ContextBundleJsonString(old, key)}\"",
+            "\"${key}\":\"${value}\"")
+    }
+    let candidateHash = benchmarkGapSha256(evidence)
+    File.writeTo(candidate.join("candidate-set-manifest.json"),
+        (evidence.replace("}", ",\"candidateSetHash\":\"${candidateHash}\"}") + "\n").toArray())
+    let oldApproval = String.fromUtf8(File.readFrom(allowed.join("approval-v2.json"))).trimAscii()
+    let approvalFields = JsonValue.fromStr(oldApproval).asObject()
+    var approval = oldApproval
+    for ((key, value) in [("candidateSetHash", candidateHash), ("assetInventoryHash", inventory),
+        ("rulesHash", rulesHash), ("skillsHash", skillsHash), ("rulesTreeHash", empty),
+        ("skillsTreeHash", empty), ("knowledgeTreeHash", knowledgeTree),
+        ("combinationAuditHash", combination)]) {
+        approval = approval.replace("\"${key}\":\"${s3ContextBundleJsonString(approvalFields, key)}\"",
+            "\"${key}\":\"${value}\"")
+    }
+    let approvalPath = allowed.join("knowledge-only-approval.json")
+    File.writeTo(approvalPath, (approval + "\n").toArray())
+    S3ProductionContextFixture(allowed, candidate, approvalPath,
+        allowed.join("frozen-candidate-manifest.json"), FileKnowledgeStore(allowed.join("store").toString()))
 }
 
 private func s3ProductionSkillUpdateFixture(baseFixture:S3ProductionContextFixture,baseRoot:Path,
