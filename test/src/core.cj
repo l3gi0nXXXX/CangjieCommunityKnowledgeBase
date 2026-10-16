@@ -6,6 +6,7 @@ import std.collection.HashSet
 import std.convert.Parsable
 import std.time.*
 import stdx.crypto.digest.SHA256
+import stdx.encoding.json.*
 
 public class SourceTypes {
     public static let REPO: String = "repo"
@@ -1748,7 +1749,24 @@ private func qdrantPayloadJson(record: VectorRecord): String {
     out += ",\"trustLevel\":\"${qdrantJsonEscape(metadata.trustLevel)}\""
     out += ",\"reviewState\":\"${qdrantJsonEscape(metadata.reviewState)}\""
     out += ",\"knowledgeVersion\":\"${qdrantJsonEscape(metadata.knowledgeVersion)}\""
-    out + "}"
+    // Persist all metadata used by source matching and portable payload proofs.
+    out += ",\"commit\":\"${qdrantJsonEscape(metadata.commit)}\""
+    out += ",\"docVersion\":\"${qdrantJsonEscape(metadata.docVersion)}\""
+    out += ",\"targetVersion\":\"${qdrantJsonEscape(metadata.targetVersion)}\""
+    out += ",\"sourceSet\":\"${qdrantJsonEscape(metadata.sourceSet)}\""
+    out += ",\"versionResolutionId\":\"${qdrantJsonEscape(metadata.versionResolutionId)}\""
+    out += ",\"crawlAt\":\"${qdrantJsonEscape(metadata.crawlAt)}\""
+    out += ",\"indexedAt\":\"${qdrantJsonEscape(metadata.indexedAt)}\""
+    out += ",\"candidateVersion\":\"${qdrantJsonEscape(metadata.candidateVersion)}\""
+    out += ",\"contentSize\":${metadata.contentSize}"
+    out += ",\"license\":\"${qdrantJsonEscape(metadata.license)}\""
+    out += ",\"repoVisibility\":\"${qdrantJsonEscape(metadata.repoVisibility)}\""
+    out += ",\"derivedFrom\":["
+    for (index in 0..metadata.derivedFrom.size) {
+        if (index > 0) { out += "," }
+        out += "\"${qdrantJsonEscape(metadata.derivedFrom[index])}\""
+    }
+    out + "]}"
 }
 
 private func qdrantFilterJson(filters: VectorSearchFilters): String {
@@ -1866,27 +1884,28 @@ private func qdrantParseSearchResponse(body: String, filters: VectorSearchFilter
 
 private func qdrantParseScrollPage(body: String): QdrantScrollPage {
     let page = QdrantScrollPage()
-    let result = qdrantJsonObjectField(body, "result")
-    if (result == "") {
-        page.diagnostic = "malformed_json"
-        return page
-    }
-    let points = qdrantJsonArrayField(result, "points")
-    if (points == "") {
-        page.diagnostic = "malformed_json"
-        return page
-    }
-    for (object in qdrantJsonObjectChunks(points)) {
-        let payload = qdrantJsonObjectField(object, "payload")
-        let vector = qdrantParseVectorArray(qdrantJsonArrayField(object, "vector"))
-        let record = qdrantRecordFromPayload(payload)
-        if (record.id == "" || record.title == "" || record.chunk == "" || record.citation == "" || vector.size == 0) {
-            continue
+    try {
+        let result = JsonValue.fromStr(body).asObject().get("result").getOrThrow().asObject()
+        let points = result.get("points").getOrThrow().asArray().getItems()
+        for (point in points) {
+            let object = point.asObject().toString()
+            let payload = qdrantJsonObjectField(object, "payload")
+            let vector = qdrantParseVectorArray(qdrantJsonArrayField(object, "vector"))
+            let record = qdrantRecordFromPayload(payload)
+            // Citation may be empty in a valid stored record. Backup must retain
+            // it; invalid points must fail the entire backup instead of skipping.
+            if (record.id == "" || record.title == "" || record.chunk == "" || vector.size == 0) {
+                page.diagnostic = "qdrant_scroll_record_invalid"
+                return page
+            }
+            record.vector = vector
+            page.records.add(record)
         }
-        record.vector = vector
-        page.records.add(record)
+        page.nextOffsetJson = qdrantNextOffsetJson(result.toString())
+    } catch (_: Exception) {
+        page.diagnostic = "malformed_json"
+        return page
     }
-    page.nextOffsetJson = qdrantNextOffsetJson(result)
     page.ok = true
     page.diagnostic = "ok"
     page
@@ -1980,6 +1999,32 @@ private func qdrantRecordFromPayload(payload: String): VectorRecord {
     metadata.trustLevel = qdrantJsonStringField(payload, "trustLevel")
     metadata.reviewState = qdrantJsonStringField(payload, "reviewState")
     metadata.knowledgeVersion = qdrantJsonStringField(payload, "knowledgeVersion")
+    metadata.commit = qdrantJsonStringField(payload, "commit")
+    metadata.docVersion = qdrantJsonStringField(payload, "docVersion")
+    if (qdrantJsonValueStart(payload, "targetVersion") >= 0) {
+        metadata.targetVersion = qdrantJsonStringField(payload, "targetVersion")
+    }
+    metadata.sourceSet = qdrantJsonStringField(payload, "sourceSet")
+    metadata.versionResolutionId = qdrantJsonStringField(payload, "versionResolutionId")
+    metadata.crawlAt = qdrantJsonStringField(payload, "crawlAt")
+    metadata.indexedAt = qdrantJsonStringField(payload, "indexedAt")
+    metadata.candidateVersion = qdrantJsonStringField(payload, "candidateVersion")
+    metadata.contentSize = qdrantJsonIntField(payload, "contentSize", 0)
+    if (qdrantJsonValueStart(payload, "license") >= 0) {
+        metadata.license = qdrantJsonStringField(payload, "license")
+    }
+    metadata.repoVisibility = qdrantJsonStringField(payload, "repoVisibility")
+    if (qdrantJsonValueStart(payload, "derivedFrom") >= 0) {
+        try {
+            let derived = ArrayList<String>()
+            for (value in JsonValue.fromStr(qdrantJsonArrayField(payload, "derivedFrom")).asArray().getItems()) {
+                derived.add(value.asString().getValue())
+            }
+            metadata.derivedFrom = derived.toArray()
+        } catch (_: Exception) {
+            return VectorRecord()
+        }
+    }
     record.metadata = metadata
     record
 }

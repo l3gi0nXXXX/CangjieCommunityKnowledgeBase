@@ -1,6 +1,7 @@
 package cangjie_community_knowledge_base_test
 
 import std.collection.ArrayList
+import stdx.encoding.json.*
 import std.unittest.*
 import std.unittest.testmacro.*
 
@@ -496,4 +497,142 @@ private func qdrantRecord(id: String, title: String, chunk: String, citation: St
     record.metadata.reviewState = reviewState
     record.metadata.knowledgeVersion = "active"
     record
+}
+
+// Echo only what crossed the HTTP seam; the reader must not use the writer cache.
+private class QdrantPayloadEchoExecutor <: HttpRequestExecutor {
+    public var calls: Int64 = 0
+    private var point: String = ""
+    public func execute(request: HttpExecutionRequest): HttpExecutionResponse {
+        this.calls += 1
+        let response = HttpExecutionResponse()
+        response.statusCode = 200; response.status = "http_200"
+        if (request.method == "PUT") {
+            this.point = JsonValue.fromStr(request.body).asObject().get("points").getOrThrow().asArray().getItems()[0].toString()
+            response.body = "{\"status\":\"ok\",\"result\":{\"status\":\"acknowledged\"}}"
+        } else {
+            response.body = "{\"status\":\"ok\",\"result\":{\"points\":[${this.point}],\"next_page_offset\":null}}"
+        }
+        response
+    }
+    public func get(request: HttpExecutionRequest): HttpExecutionResponse { this.execute(request) }
+}
+
+@Test
+public class CkbQdrantPayloadRoundTripTest {
+    // QR-01
+    @TestCase
+    public func remoteRoundTripPreservesCompleteUnicodeMetadata(): Unit {
+        let echo = QdrantPayloadEchoExecutor()
+        let record = qdrantRecord("roundtrip", "title", "chunk", "https://example.test/doc", "repo", "trusted")
+        var longText = ""
+        for (_ in 0..1100) { longText += "Chinese-\u{4ed3}\u{9889}-\u{1f680}\n" }
+        record.title = longText; record.chunk = longText
+        record.pointId = "roundtrip#point"
+        let metadata = record.metadata
+        metadata.commit = "commit"; metadata.docVersion = "docs-v1"
+        metadata.targetVersion = "1.0.1"; metadata.sourceSet = "set"
+        metadata.versionResolutionId = "resolution"; metadata.crawlAt = "crawl"
+        metadata.indexedAt = "index"; metadata.candidateVersion = "candidate"
+        metadata.contentSize = 12345; metadata.license = "MIT \u{4ed3}\u{9889} \u{1f680}\n\"quote\"\\slash"
+        metadata.repoVisibility = "public"
+        metadata.derivedFrom = [longText, "source\"\\\n", longText]
+        let input = ArrayList<VectorRecord>(); input.add(record)
+        let writer = QdrantVectorStore("http://qdrant.test", 3, "Cosine", executor: echo)
+        @Expect(writer.upsertBatch("roundtrip", input).state, EmbeddingProviderState.READY)
+        let reader = QdrantVectorStore("http://qdrant.test", 3, "Cosine", executor: echo)
+        let backup = reader.backup("roundtrip")
+        @Expect(backup.valid, true); @Expect(backup.records.size, 1)
+        if (backup.records.size != 1) { return }
+        let actual = backup.records[0]
+        @Expect(actual.title, record.title); @Expect(actual.chunk, record.chunk)
+        @Expect(actual.pointId, record.pointId)
+        let expectedFields = qrMetadataFields(metadata)
+        let actualFields = qrMetadataFields(actual.metadata)
+        for (index in 0..expectedFields.size) { @Expect(actualFields[index], expectedFields[index]) }
+        @Expect(actual.metadata.derivedFrom, metadata.derivedFrom)
+        @Expect(ckbPortableVectorPayloadCanonicalHash(backup.records), ckbPortableVectorPayloadCanonicalHash(input))
+        @Expect(echo.calls, 2)
+    }
+
+    // QR-02
+    @TestCase
+    public func remoteBackupRetainsEmptyCitation(): Unit {
+        let executor = QdrantFakeExecutor()
+        executor.add(200, qrScroll(qrPoint(qrPayload().replace("cite://roundtrip", ""))), "http_200")
+        let backup = QdrantVectorStore("http://qdrant.test", 3, "Cosine", executor: executor).backup("roundtrip")
+        @Expect(backup.valid, true); @Expect(backup.records.size, 1)
+        if (backup.records.size == 1) { @Expect(backup.records[0].citation, "") }
+    }
+
+    // QR-03
+    @TestCase
+    public func legacyPayloadRetainsMetadataDefaults(): Unit {
+        let executor = QdrantFakeExecutor()
+        executor.add(200, qrScroll(qrPoint(qrPayload())), "http_200")
+        let backup = QdrantVectorStore("http://qdrant.test", 3, "Cosine", executor: executor).backup("roundtrip")
+        @Expect(backup.valid, true); @Expect(backup.records.size, 1)
+        if (backup.records.size != 1) { return }
+        @Expect(backup.records[0].metadata.targetVersion, "1.0.0")
+        @Expect(backup.records[0].metadata.license, "unknown")
+        @Expect(backup.records[0].metadata.derivedFrom.size, 0)
+        @Expect(backup.records[0].metadata.commit, "")
+        @Expect(backup.records[0].metadata.contentSize, 0)
+    }
+
+    // QR-04
+    @TestCase
+    public func malformedMetadataAndEncodingFailClosed(): Unit {
+        for (extra in [",\"derivedFrom\":42", ",\"derivedFrom\":[true]", ",\"derivedFrom\":[\"ok\",{}]"]) {
+            let executor = QdrantFakeExecutor()
+            executor.add(200, qrScroll(qrPoint(qrPayload().replace("}", extra + "}"))), "http_200")
+            let backup = QdrantVectorStore("http://qdrant.test", 3, "Cosine", executor: executor).backup("roundtrip")
+            @Expect(backup.valid, false)
+            @Expect(backup.diagnostic, "qdrant_scroll_record_invalid")
+        }
+        let malformed = QdrantFakeExecutor()
+        malformed.add(200, "{\"status\":\"ok\",\"result\":{\"points\":[{]}}", "http_200")
+        let invalid = QdrantVectorStore("http://qdrant.test", 3, "Cosine", executor: malformed).backup("roundtrip")
+        @Expect(invalid.valid, false); @Expect(invalid.diagnostic, "malformed_json")
+        let encoding = QdrantFakeExecutor()
+        encoding.addTransportFailure("invalid_response_encoding")
+        let binary = QdrantVectorStore("http://qdrant.test", 3, "Cosine", executor: encoding).backup("roundtrip")
+        @Expect(binary.valid, false); @Expect(binary.diagnostic, "invalid_response_encoding")
+    }
+
+    // QR-05
+    @TestCase
+    public func incompleteRemotePageNeverBecomesSuccessfulPartialBackup(): Unit {
+        for (badPoint in [qrPoint(qrPayload().replace("\"ckb_id\":\"roundtrip\"", "\"ckb_id\":\"\"")),
+            qrPoint(qrPayload().replace("\"title\":\"title\"", "\"title\":\"\"")),
+            qrPoint(qrPayload().replace("\"chunk\":\"chunk\"", "\"chunk\":\"\"")),
+            qrPoint(qrPayload()).replace("[0.1,0.2,0.3]", "[]")]) {
+            let executor = QdrantFakeExecutor()
+            executor.add(200, qrScroll(qrPoint(qrPayload()), next: "7"), "http_200")
+            executor.add(200, qrScroll(qrPoint(qrPayload()) + "," + badPoint), "http_200")
+            let backup = QdrantVectorStore("http://qdrant.test", 3, "Cosine", executor: executor).backup("roundtrip")
+            @Expect(backup.valid, false)
+            @Expect(backup.diagnostic, "qdrant_scroll_record_invalid")
+            @Expect(executor.calls, 2)
+        }
+    }
+}
+
+private func qrMetadataFields(m: KnowledgeMetadata): Array<String> {
+    [m.sourceId, m.sourceType, m.sourceUrl, m.repo, m.path, m.symbol, m.commit, m.docVersion,
+        m.targetVersion, m.sourceSet, m.versionResolutionId, m.crawlAt, m.indexedAt,
+        m.knowledgeVersion, m.candidateVersion, "${m.contentSize}", m.trustLevel, m.reviewState,
+        m.license, m.repoVisibility]
+}
+
+private func qrPayload(): String {
+    "{\"ckb_id\":\"roundtrip\",\"pointId\":\"roundtrip#point\",\"title\":\"title\",\"chunk\":\"chunk\",\"citation\":\"cite://roundtrip\",\"sourceId\":\"roundtrip\",\"sourceType\":\"repo\",\"repo\":\"repo\",\"path\":\"src/doc.cj\",\"symbol\":\"symbol\",\"sourceUrl\":\"https://example.test/doc\",\"trustLevel\":\"official\",\"reviewState\":\"trusted\",\"knowledgeVersion\":\"active\"}"
+}
+
+private func qrPoint(payload: String): String {
+    "{\"id\":1,\"vector\":[0.1,0.2,0.3],\"payload\":${payload}}"
+}
+
+private func qrScroll(points: String, next!: String = "null"): String {
+    "{\"status\":\"ok\",\"result\":{\"points\":[${points}],\"next_page_offset\":${next}}}"
 }
