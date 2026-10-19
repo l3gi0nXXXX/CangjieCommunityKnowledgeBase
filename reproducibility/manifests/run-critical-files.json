@@ -30,7 +30,7 @@
     {"path":"src/service_api.cj","status":"present","sha256":"sha256:d6b767a7e5df190b48f9e573298cf0793e857595c93daa512dfe04a180a7f780"},
     {"path":"src/service_http.cj","status":"present","sha256":"sha256:c25c439a7c3f2553f744bed504dff09b6f8b4c89060daf47a3ae7cd35fb3ff63"},
     {"path":"src/cangjie_serving_query.cj","status":"present","sha256":"sha256:930911be23ef0af82fd5f1dbb5d1db7cfb950b8efe64ce2554ee918b83f5d6b4"},
-    {"path":"src/cangjie_serving_index.cj","status":"present","sha256":"sha256:ac4e73b7ae2318759f2ba170d4be8a77367bb6b1ba3fce0c087ad00c87b74b06"},
+    {"path":"src/cangjie_serving_index.cj","status":"present","sha256":"sha256:302336e06ef6c60c9d8150b84968106b134b11039d7bbf7303801c72652c6f78"},
     {"path":"src/cangjie_serving_client.cj","status":"present","sha256":"sha256:92a53b3c37ac9ce97170a8efb513ebc650e943b2b0832e83080b8d87e293bb4e"},
     {"path":"src/cangjie_retrieval_ranker.cj","status":"present","sha256":"sha256:188806cbab3a49475bc1281e3f2a4f0d9401c5e8184a259c9df09c4a8be7fb9c"},
     {"path":"src/cangjie_task_knowledge_builder.cj","status":"present","sha256":"sha256:2238956a0cb172e6dc72beabb686bd78441345e249021d9d61db285f049e570e"},

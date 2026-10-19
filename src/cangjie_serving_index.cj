@@ -70,6 +70,12 @@ public func buildCangjieServingIndex(records: ArrayList<NormalizedRecord>, activ
         }
         index.records.add(record)
         let direct = cangjieServingIndexDocumentFromRecord(record)
+        // Portable atoms may omit an external citation. Keep a stable internal
+        // reference in the Student view without rewriting the stored record.
+        if (studentProjection && record.recordKind == CangjieTypedRecordKinds.KNOWLEDGE_ATOM &&
+            direct.citation == "" && direct.sourceId != "") {
+            direct.citation = "ckb-source://knowledge-atoms/${direct.sourceId}"
+        }
         if (direct.recordKind != CangjieServingRecordKinds.SYMBOL_CARD) {
             cangjieServingIndexAddDocument(index, direct, studentProjection)
         }
