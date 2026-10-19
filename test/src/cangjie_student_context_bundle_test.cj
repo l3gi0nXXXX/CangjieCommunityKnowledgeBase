@@ -12,6 +12,68 @@ import stdx.encoding.json.*
 
 @Test
 public class CangjieStudentContextBundleTest {
+
+    // SP08-CKB: actual v3 parser/import/publish/readback, on isolated synthetic files.
+    @TestCase
+    public func skillProjectionV3ImportsAndBindsActualStudentPrompt(): Unit {
+        let fixture=s3ProductionContextFixture("skill-projection-v3")
+        try {
+            let manifestPath=fixture.candidate.join("candidate-set-manifest.json")
+            let original=String.fromUtf8(File.readFrom(manifestPath))
+            let object=JsonValue.fromStr(original.trimAscii()).asObject()
+            let skill=parseStudentSkillCandidateDirectory(
+                fixture.candidate.join("skills/rune-safe-review").toString(),true)
+            @Expect(skill.verified,true)
+            let projected=compileStudentSkillBundle("projection-v3-probe",
+                ArrayList<CkbStudentSkillCandidate>([skill]),
+                projectionPolicy:"id-title-applicability-procedure-v1")
+            @Expect(projected.ok,true)
+            let prompt=renderStudentVisibleSkillPrompt(projected.json)
+            let skillHash=benchmarkGapSha256(prompt)
+            let reference=JsonValue.fromStr(String.fromUtf8(File.readFrom(
+                fixture.candidate.join("knowledge/knowledge-candidate-reference.json"))).trimAscii()).asObject()
+            let combination=benchmarkGapSha256(s3Part(s3ContextBundleJsonString(object,"rulesHash"))+
+                s3Part(skillHash)+s3Part(s3ContextBundleJsonString(reference,"knowledgeContentHash"))+
+                s3Part(s3ContextBundleJsonString(object,"sourceClosureHash"))+
+                s3Part(s3ContextBundleJsonString(object,"protectedClosureHash")))
+            var evidence=original.trimAscii().split(",\"candidateSetHash\":")[0]+"}"
+            evidence=evidence.replace("teacher-student-context-candidate-set-v2",
+                "teacher-student-context-candidate-set-v3").replace(
+                s3ContextBundleJsonString(object,"skillsHash"),skillHash).replace(
+                s3ContextBundleJsonString(object,"combinationAuditHash"),combination)
+            evidence=evidence.replace("}",",\"skillProjectionPolicy\":\"id-title-applicability-procedure-v1\"}")
+            let hash=benchmarkGapSha256(evidence)
+            File.writeTo(manifestPath,(evidence.replace("}",",\"candidateSetHash\":\"${hash}\"}")+"\n").toArray())
+            let approval=String.fromUtf8(File.readFrom(fixture.approval)).replace(
+                s3ContextBundleJsonString(object,"candidateSetHash"),hash).replace(
+                s3ContextBundleJsonString(object,"skillsHash"),skillHash).replace(
+                s3ContextBundleJsonString(object,"combinationAuditHash"),combination)
+            File.writeTo(fixture.approval,approval.toArray())
+            let parsed=parseTeacherContextCandidateSetDirectoryV2(fixture.allowed.toString(),
+                fixture.candidate.toString())
+            @Expect(parsed.skillProjectionPolicy,"id-title-applicability-procedure-v1")
+            let output=fixture.allowed.join("published-v3")
+            let realAttempt=compileAndPublishStudentContextBundle(fixture.allowed.toString(),"synthetic-v3",
+                fixture.candidate.toString(),fixture.approval.toString(),"none",
+                fixture.manifest.toString(),fixture.store,output.toString(),false)
+            @Expect(realAttempt.diagnostic,"student_context_not_student_validated")
+            @Expect(exists(output),false)
+            let result=compileAndPublishStudentContextBundle(fixture.allowed.toString(),"synthetic-v3",
+                fixture.candidate.toString(),fixture.approval.toString(),"none",
+                fixture.manifest.toString(),fixture.store,output.toString(),true)
+            @Expect(result.ok,true);@Expect(result.diagnostic,"ok")
+            let published=readStudentContextBundleV2(output.toString())
+            @Expect(published.ok,true)
+            @Expect(published.skillProjectionPolicy,"id-title-applicability-procedure-v1")
+            @Expect(published.skillsPrompt,prompt)
+            let selected=selectStudentVisibleContextProjection(published.rulesJson,published.skillsJson,
+                "Handle Unicode text safely.","",ArrayList<String>())
+            @Expect(selected.ok,true);@Expect(selected.skillsMarkdown,prompt)
+            File.writeTo(output.join("student-skills.prompt.md"),(prompt+"🧪").toArray())
+            @Expect(readStudentContextBundleV2(output.toString()).ok,false)
+        } finally { if(exists(fixture.allowed)){remove(fixture.allowed,recursive:true)} }
+    }
+
     @TestCase
     public func knowledgeOnlyStudentIdentityDoesNotRequireInheritedExecutions(): Unit {
         let provider = benchmarkGapSha256("knowledge-only-provider")

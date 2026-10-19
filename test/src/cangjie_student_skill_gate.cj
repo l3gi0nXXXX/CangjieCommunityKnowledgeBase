@@ -16,7 +16,8 @@ public class CkbStudentSkillCandidate {
 public class CkbStudentSkillBundleBuild {
     public var ok=false;public var diagnostic="not_built";public var bundleVersion=""
     public var contentBytes:Int64=0;public var skillCount:Int64=0;public var canonicalHash=""
-    public var json="";public init(){}
+    public var json="";public var artifactContentBytes:Int64=0
+    public var projectionPolicy="full-skill-v1";public var modelPromptHash="";public init(){}
 }
 public func ckbStudentSkillVisibleLineage(lineage:String):String{
     if(lineage=="independent"){return lineage}
@@ -76,12 +77,15 @@ public func parseStudentSkillCandidateDirectory(rootPath:String,independentSeed:
 }
 public func validateStudentSkillCandidate(candidate:CkbStudentSkillCandidate):String{if(candidate.verified){candidate.diagnostic}else{if(candidate.diagnostic=="ok"){"skill_candidate_unverified"}else{candidate.diagnostic}}}
 public func studentSkillFixturePathsCanonical(paths:Array<String>):Bool{var previous="";for(path in paths){if(previous!=""&&previous.compare(path)!=Ordering.LT){return false};previous=path};true}
-public func auditStudentSkillBundle(skills:ArrayList<CkbStudentSkillCandidate>):String{
+public func auditStudentSkillBundle(skills:ArrayList<CkbStudentSkillCandidate>,
+    projectionPolicy!:String="full-skill-v1"):String{
+    if(!studentSkillProjectionPolicyValid(projectionPolicy)){return "skill_projection_policy_invalid"}
     if(skills.size==0){return "student_skill_bundle_empty"};if(skills.size>16){return "student_skill_count_exceeded"};let ids=HashSet<String>();let contents=HashSet<String>();var bytes:Int64=0
     for(s in skills){if(!s.verified){return "student_skill_candidate_unverified"};if(ids.contains(s.id)){return "duplicate_skill_id"};if(contents.contains(s.candidateContentHash)){return "duplicate_skill_identity"};ids.add(s.id);contents.add(s.candidateContentHash);bytes+=s.skillContent.replace("\r\n","\n").replace("\r","\n").toArray().size}
+    if(projectionPolicy=="id-title-applicability-procedure-v1"){bytes=Int64(renderStudentSkillModelProjection(skills).toArray().size)}
     if(bytes>24576){return "student_skill_content_budget_exceeded"};for(a in skills){for(b in skills){if(a.id!=b.id&&ckbSkillRuleKey(a.procedure)==ckbSkillRuleKey(b.procedure)&&a.procedure!=b.procedure){return "conflicting_skill_rules"}}};"ok"
 }
-public func auditStudentSkillBundleWithKnowledge(skills:ArrayList<CkbStudentSkillCandidate>,knowledgePack:String,authority!:CangjieBenchmarkLeakageAuthority=CangjieBenchmarkLeakageAuthority()):String{let d=auditStudentSkillBundle(skills);if(d!="ok"){return d};var skillBundle="";for(s in skills){skillBundle+="\n"+s.skillContent};if(ckbSkillCombinationProtected(knowledgePack,skillBundle,"",ckbStudentVisibleProtectedArtifacts())){return "skill_knowledge_combination_leakage"};let diagnostic=cangjieStudentVisibleTextDiagnostic("skillKnowledgeCombination",skillBundle+"\n"+knowledgePack,authority:authority);if(diagnostic.ok){"ok"}else{"skill_knowledge_combination_leakage:${diagnostic.code}"}}
+public func auditStudentSkillBundleWithKnowledge(skills:ArrayList<CkbStudentSkillCandidate>,knowledgePack:String,authority!:CangjieBenchmarkLeakageAuthority=CangjieBenchmarkLeakageAuthority(),projectionPolicy!:String="full-skill-v1"):String{let d=auditStudentSkillBundle(skills,projectionPolicy:projectionPolicy);if(d!="ok"){return d};var skillBundle="";for(s in skills){skillBundle+="\n"+s.skillContent};if(ckbSkillCombinationProtected(knowledgePack,skillBundle,"",ckbStudentVisibleProtectedArtifacts())){return "skill_knowledge_combination_leakage"};let diagnostic=cangjieStudentVisibleTextDiagnostic("skillKnowledgeCombination",skillBundle+"\n"+knowledgePack,authority:authority);if(diagnostic.ok){"ok"}else{"skill_knowledge_combination_leakage:${diagnostic.code}"}}
 public func auditStudentVisibleAssetCombination(knowledgeMaterial:String,skillBundle:String,
     rulesBundle:String,protectedArtifacts:Array<String>,authority!:CangjieBenchmarkLeakageAuthority=CangjieBenchmarkLeakageAuthority()):String{
     if(protectedArtifacts.size==0){return "student_visible_protected_closure_required"}
@@ -92,18 +96,33 @@ public func auditStudentVisibleAssetCombination(knowledgeMaterial:String,skillBu
 }
 public func auditStudentVisibleAssetCombination(knowledgeMaterial:String,
     skills:ArrayList<CkbStudentSkillCandidate>,rulesBundle:String,protectedArtifacts:Array<String>,
-    authority!:CangjieBenchmarkLeakageAuthority=CangjieBenchmarkLeakageAuthority()):String{
+    authority!:CangjieBenchmarkLeakageAuthority=CangjieBenchmarkLeakageAuthority(),
+    projectionPolicy!:String="full-skill-v1"):String{
     if(protectedArtifacts.size==0){return "student_visible_protected_closure_required"}
-    let historical=auditStudentSkillBundleWithKnowledge(skills,knowledgeMaterial,authority:authority)
+    let historical=auditStudentSkillBundleWithKnowledge(skills,knowledgeMaterial,authority:authority,projectionPolicy:projectionPolicy)
     if(historical!="ok"){return historical}
     var skillBundle="";for(skill in skills){skillBundle+="\n"+skill.skillContent}
-    auditStudentVisibleAssetCombination(knowledgeMaterial,skillBundle,rulesBundle,
+    let fullAudit=auditStudentVisibleAssetCombination(knowledgeMaterial,skillBundle,rulesBundle,
         protectedArtifacts,authority:authority)
+    if(fullAudit!="ok"||projectionPolicy=="full-skill-v1"){return fullAudit}
+    auditStudentVisibleAssetCombination(knowledgeMaterial,renderStudentSkillModelProjection(skills),
+        rulesBundle,protectedArtifacts,authority:authority)
 }
-public func compileStudentSkillBundle(bundleVersion:String,skills:ArrayList<CkbStudentSkillCandidate>):CkbStudentSkillBundleBuild{
-    let out=CkbStudentSkillBundleBuild();out.bundleVersion=bundleVersion;let d=auditStudentSkillBundle(skills);if(bundleVersion==""){out.diagnostic="skill_bundle_version_required";return out};if(d!="ok"){out.diagnostic=d;return out}
+public func compileStudentSkillBundle(bundleVersion:String,skills:ArrayList<CkbStudentSkillCandidate>,
+    projectionPolicy!:String="full-skill-v1"):CkbStudentSkillBundleBuild{
+    let out=CkbStudentSkillBundleBuild();out.bundleVersion=bundleVersion;out.projectionPolicy=projectionPolicy;let d=auditStudentSkillBundle(skills,projectionPolicy:projectionPolicy);if(bundleVersion==""){out.diagnostic="skill_bundle_version_required";return out};if(d!="ok"){out.diagnostic=d;return out}
     let rows=ArrayList<String>();var bytes:Int64=0;for(s in skills){let content=s.skillContent.replace("\r\n","\n").replace("\r","\n");bytes+=content.toArray().size;let row="{\"id\":\"${ckbSkillEscape(s.id)}\",\"version\":\"${ckbSkillEscape(s.version)}\",\"title\":\"${ckbSkillEscape(s.title)}\",\"procedure\":\"${ckbSkillEscape(s.procedure)}\",\"sourceCategory\":\"${s.sourceCategory}\",\"applicability\":\"${ckbSkillEscape(s.applicability)}\",\"lineage\":\"${s.lineage}\",\"skillContentHash\":\"${s.skillContentHash}\",\"testEvidenceHash\":\"${s.testEvidenceHash}\",\"candidateContentHash\":\"${s.candidateContentHash}\",\"content\":\"${ckbSkillEscape(content)}\"}";rows.add(s.id+"\u{0000}"+row)}
     let ordered=rows.toArray();sort(ordered);var body="";for(i in 0..ordered.size){if(i>0){body+=","};body+=ordered[i].split("\u{0000}")[1]}
+    out.artifactContentBytes=bytes
+    if(projectionPolicy=="id-title-applicability-procedure-v1"){
+        let schema="ckb-student-skill-bundle-v2"
+        let prompt=renderStudentSkillModelProjection(skills)
+        out.contentBytes=Int64(prompt.toArray().size);out.modelPromptHash=benchmarkGapSha256(prompt)
+        let seed=ckbSkillPart(schema)+ckbSkillPart(bundleVersion)+ckbSkillPart("${skills.size}")+ckbSkillPart("${bytes}")+ckbSkillPart(projectionPolicy)+ckbSkillPart("${out.contentBytes}")+ckbSkillPart(out.modelPromptHash)+ckbSkillPart("[${body}]")
+        out.canonicalHash=benchmarkGapSha256(seed)
+        out.json="{\"schemaVersion\":\"${schema}\",\"bundleVersion\":\"${ckbSkillEscape(bundleVersion)}\",\"skillCount\":${skills.size},\"artifactContentBytes\":${bytes},\"projectionPolicy\":\"${projectionPolicy}\",\"modelPromptBytes\":${out.contentBytes},\"modelPromptHash\":\"${out.modelPromptHash}\",\"skills\":[${body}],\"canonicalHash\":\"${out.canonicalHash}\"}"
+        out.ok=true;out.diagnostic="ok";out.skillCount=Int64(skills.size);return out
+    }
     let fields="\"schemaVersion\":\"ckb-student-skill-bundle-v1\",\"bundleVersion\":\"${ckbSkillEscape(bundleVersion)}\",\"skillCount\":${skills.size},\"contentBytes\":${bytes},\"skills\":[${body}]";let seed="{${fields}}";out.canonicalHash=benchmarkGapSha256(seed);out.json="{${fields},\"canonicalHash\":\"${out.canonicalHash}\"}";out.ok=true;out.diagnostic="ok";out.skillCount=Int64(skills.size);out.contentBytes=bytes;out
 }
 public func publishStudentSkillBundle(output:String,bundle:CkbStudentSkillBundleBuild):String{
