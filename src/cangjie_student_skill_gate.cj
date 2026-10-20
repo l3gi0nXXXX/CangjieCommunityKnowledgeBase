@@ -35,11 +35,20 @@ public func parseStudentSkillCandidateDirectory(rootPath:String,independentSeed:
     try{
         if(FileInfo(root).isSymbolicLink()||!FileInfo(root).isDirectory()){c.diagnostic="skill_candidate_directory_invalid";return c}
         let contextCandidate=exists(root.join("operation.json"))
+        let semantic = if (contextCandidate) {
+            let disk = ckbSkillReadUtf8(root.join("operation.json"))
+            if (disk[1] != "ok") { c.diagnostic = "invalid_response_encoding"; return c }
+            let object = JsonValue.fromStr(disk[0].trimAscii()).asObject()
+            if (!ckbSkillPreservationOperationObjectValid(object)) { c.diagnostic = "candidate_operation_invalid"; return c }
+            ckbSkillPreservationOperationSemantic(object)
+        } else { false }
         let expected=if(contextCandidate){HashSet<String>(["SKILL.md","candidate-manifest.json","test-bundle.json","operation.json","tests","executions"])}
             else{HashSet<String>(["SKILL.md","candidate-manifest.json","test-bundle.json","tests"])}
+        if (semantic) { expected.add("preservation-contract.json"); expected.add("preservation-review.json") }
         for(entry in Directory.readFrom(root)){if(entry.isSymbolicLink()||!expected.contains(entry.name)){c.diagnostic="skill_candidate_directory_entry_invalid";return c};expected.remove(entry.name)}
         if(!expected.isEmpty()){c.diagnostic="skill_candidate_directory_incomplete";return c}
-        let required=if(contextCandidate){["SKILL.md","candidate-manifest.json","test-bundle.json","operation.json"]}
+        let required=if(semantic){["SKILL.md","candidate-manifest.json","test-bundle.json","operation.json","preservation-contract.json","preservation-review.json"]}
+            else if(contextCandidate){["SKILL.md","candidate-manifest.json","test-bundle.json","operation.json"]}
             else{["SKILL.md","candidate-manifest.json","test-bundle.json"]}
         for(name in required){let p=root.join(name);if(FileInfo(p).isSymbolicLink()||!FileInfo(p).isRegular()){c.diagnostic="skill_candidate_regular_file_required";return c}}
         let skill=ckbSkillReadUtf8(root.join("SKILL.md"));let manifestDisk=ckbSkillReadUtf8(root.join("candidate-manifest.json"));let bundleDisk=ckbSkillReadUtf8(root.join("test-bundle.json"))
@@ -70,10 +79,15 @@ public func parseStudentSkillCandidateDirectory(rootPath:String,independentSeed:
         let evidence=ckbSkillRenderCandidateManifest(c,false)
         let canonicalManifest=ckbSkillRenderCandidateManifest(c,true)
         if(c.artifactHash!=benchmarkGapSha256(evidence)||canonicalManifest!=manifestText||manifestDisk[0]!=canonicalManifest+"\n"){c.diagnostic="skill_candidate_artifact_hash_mismatch";return c}
-        if(contextCandidate){let operationDisk=ckbSkillReadUtf8(root.join("operation.json"));if(operationDisk[1]!="ok"||operationDisk[0].contains("\r")||!operationDisk[0].endsWith("\n")){c.diagnostic="invalid_response_encoding";return c};let operation=JsonValue.fromStr(operationDisk[0].trimAscii()).asObject();if(operation.getFields().size!=6||ckbSkillString(operation,"schemaVersion")!="teacher-context-asset-operation-v1"||ckbSkillString(operation,"assetRole")!="skills"||ckbSkillString(operation,"assetId")!=c.id||!["add","replace"].contains(ckbSkillString(operation,"operation"))||ckbSkillString(operation,"newHash")!=c.candidateContentHash||(ckbSkillString(operation,"operation")=="add"&&ckbSkillString(operation,"expectedOldHash")!="")||(ckbSkillString(operation,"operation")=="replace"&&!ckbSkillHash(ckbSkillString(operation,"expectedOldHash")))){c.diagnostic="candidate_operation_invalid";return c}}
+        if(contextCandidate){let operationDisk=ckbSkillReadUtf8(root.join("operation.json"));if(operationDisk[1]!="ok"||operationDisk[0].contains("\r")||!operationDisk[0].endsWith("\n")){c.diagnostic="invalid_response_encoding";return c};let operation=JsonValue.fromStr(operationDisk[0].trimAscii()).asObject();if(!ckbSkillPreservationOperationObjectValid(operation)||ckbSkillString(operation,"assetRole")!="skills"||ckbSkillString(operation,"assetId")!=c.id||!["add","replace"].contains(ckbSkillString(operation,"operation"))||ckbSkillString(operation,"newHash")!=c.candidateContentHash||(ckbSkillString(operation,"operation")=="add"&&ckbSkillString(operation,"expectedOldHash")!="")||(ckbSkillString(operation,"operation")=="replace"&&!ckbSkillHash(ckbSkillString(operation,"expectedOldHash")))){c.diagnostic="candidate_operation_invalid";return c}}
+        if (semantic) {
+            ckbValidateSkillPreservationDirectory(root, c, JsonValue.fromStr(
+                ckbSkillReadUtf8(root.join("operation.json"))[0].trimAscii()).asObject())
+        }
         if(ckbSkillProtected(c.id+"\n"+c.title+"\n"+c.procedure+"\n"+c.applicability+"\n"+c.skillContent)){c.diagnostic="skill_protected_artifact_leakage";return c}
         c.verified=true;c.diagnostic="ok";c
-    }catch(_:Exception){c.diagnostic="malformed_json";c}
+    }catch(e:IllegalArgumentException){c.diagnostic=if(e.message.startsWith("skill_preservation_")||e.message=="candidate_operation_invalid"||e.message=="invalid_response_encoding"){e.message}else{"malformed_json"};c}
+    catch(_:Exception){c.diagnostic="malformed_json";c}
 }
 public func validateStudentSkillCandidate(candidate:CkbStudentSkillCandidate):String{if(candidate.verified){candidate.diagnostic}else{if(candidate.diagnostic=="ok"){"skill_candidate_unverified"}else{candidate.diagnostic}}}
 public func studentSkillFixturePathsCanonical(paths:Array<String>):Bool{var previous="";for(path in paths){if(previous!=""&&previous.compare(path)!=Ordering.LT){return false};previous=path};true}
