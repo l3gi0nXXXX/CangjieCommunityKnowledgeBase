@@ -21,6 +21,11 @@ private func csvCopy(source: Path, target: Path): Unit {
 private func csvRoot(): String {
     let root = "/tmp/ckb-skill-preservation-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
     csvCopy(Path("fixtures/skill_preservation"), Path(root))
+    // Git does not retain empty inherited lanes. Materialize them only in our clone.
+    for (lane in ["rules", "skills", "knowledge", "audit"]) {
+        let path = Path("${root}/candidate/${lane}")
+        if (!exists(path)) { Directory.create(path, recursive: true) }
+    }
     canonicalize(Path(root)).toString()
 }
 private func csvDiagnostic(action: () -> Unit): String {
@@ -61,13 +66,15 @@ public class CangjieSkillPreservationContractTest {
         @Expect(parsed.verified, true)
     }
     @TestCase public func spv24TeacherV2ProofAndApprovalHaveNativeParity(): Unit {
-        let root = canonicalize(Path("fixtures/skill_preservation")).toString()
-        let skill = parseStudentSkillCandidateDirectory("${root}/candidate/skills/existing-skill", false)
-        @Expect(skill.verified, true); @Expect(skill.diagnostic, "ok")
-        let candidate = parseTeacherContextCandidateSetDirectoryV2(root, "${root}/candidate")
-        @Expect(candidate.candidateSetHash, "sha256:8320fdab2d81d3fde727cb8a8342330e6c2334acdcce730ea30281d69d6bac00")
-        @Expect(validateTeacherContextApprovalV2(csvRead("${root}/approval.json").trimAscii(), candidate), "approve")
-        @Expect(candidate.skills.count, 1); @Expect(candidate.rules.eligible, false); @Expect(candidate.knowledge.eligible, false)
+        let root = csvRoot()
+        try {
+            let skill = parseStudentSkillCandidateDirectory("${root}/candidate/skills/existing-skill", false)
+            @Expect(skill.verified, true); @Expect(skill.diagnostic, "ok")
+            let candidate = parseTeacherContextCandidateSetDirectoryV2(root, "${root}/candidate")
+            @Expect(candidate.candidateSetHash, "sha256:8320fdab2d81d3fde727cb8a8342330e6c2334acdcce730ea30281d69d6bac00")
+            @Expect(validateTeacherContextApprovalV2(csvRead("${root}/approval.json").trimAscii(), candidate), "approve")
+            @Expect(candidate.skills.count, 1); @Expect(candidate.rules.eligible, false); @Expect(candidate.knowledge.eligible, false)
+        } finally { remove(Path(root), recursive: true) }
     }
     @TestCase public func spv25MissingProofAndUnknownPolicyRejectAtExistingGate(): Unit {
         for (mode in ["missing-contract", "missing-review", "unknown-policy", "unknown-field"]) {
