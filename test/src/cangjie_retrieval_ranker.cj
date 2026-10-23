@@ -1,6 +1,7 @@
 package cangjie_community_knowledge_base_test
 
 import std.collection.{ArrayList, HashMap, HashSet}
+import std.math.log
 
 public class CangjieRankingContribution {
     public var stage: String = ""
@@ -52,16 +53,32 @@ public func rankKnowledgeAtomHits(query: String, documents: ArrayList<CangjieSer
     budget: Int64): ArrayList<CangjieRankedServingHit> {
     let ranked = ArrayList<CangjieRankedServingHit>()
     let queryTokens = cangjieRankTokens(query)
-    let normalizedQuery = cangjieRankJoinTokens(queryTokens)
-    let tokenFrequencies = cangjieKnowledgeAtomTokenFrequencies(queryTokens, documents)
+    if (queryTokens.isEmpty()) { return ranked }
+    let eligible = ArrayList<CangjieServingDocument>()
+    var totalLength = 0.0
     for (doc in documents) {
         if (doc.rejected) { continue }
-        let contributions = rankServingHitStages(normalizedQuery, doc)
+        eligible.add(doc)
+        totalLength += Float64(cangjieRankTokens(cangjieRankDocumentText(doc),
+            deduplicate: false).size)
+    }
+    if (eligible.isEmpty()) { return ranked }
+    let averageLength = if (totalLength > 0.0) {
+        totalLength / Float64(eligible.size)
+    } else { 1.0 }
+    let normalizedQuery = cangjieRankJoinTokens(queryTokens)
+    let tokenFrequencies = cangjieKnowledgeAtomTokenFrequencies(queryTokens, eligible)
+    for (doc in eligible) {
+        let contributions = ArrayList<CangjieRankingContribution>()
+        for (stage in rankServingHitStages(normalizedQuery, doc)) {
+            // BM25 is the atom lexical score; retain the other shared rank stages.
+            if (stage.stage != "lexical_overlap") { contributions.add(stage) }
+        }
         let specificity = cangjieKnowledgeAtomSpecificity(queryTokens, doc,
-            tokenFrequencies, documents.size)
+            tokenFrequencies, eligible.size, averageLength)
         if (specificity > 0.0) {
             contributions.add(cangjieRankingContribution("knowledge_atom_specificity",
-                specificity, "inverse_document_frequency"))
+                specificity, "bm25_tf_idf_length_normalized"))
         }
         let score = cangjieServingRankScore(contributions)
         if (score <= 0.0) { continue }
@@ -171,17 +188,31 @@ private func cangjieLexicalOverlapRankScore(query: String, text: String): Float6
 private func cangjieKnowledgeAtomSpecificity(queryTokens: ArrayList<String>,
     document: CangjieServingDocument,
     tokenFrequencies: HashMap<String, Int64>,
-    documentCount: Int64): Float64 {
-    let documentTokens = cangjieRankTokens(cangjieRankDocumentText(document))
+    documentCount: Int64, averageLength: Float64): Float64 {
+    let text = cangjieRankDocumentText(document).toAsciiLower()
+    let documentTokens = cangjieRankTokens(text, deduplicate: false)
+    let termCounts = HashMap<String, Int64>()
+    for (token in documentTokens) {
+        termCounts[token] = if (termCounts.contains(token)) { termCounts[token] + 1 } else { 1 }
+    }
+    let k1 = 1.5
+    let b = 0.75
+    let lengthNormalization = k1 * (1.0 - b + b * Float64(documentTokens.size) / averageLength)
     var score = 0.0
     for (token in queryTokens) {
-        if (!documentTokens.contains(token) &&
-            !cangjieRankTextHasToken(cangjieRankDocumentText(document), documentTokens,
-                token)) { continue }
+        var termFrequency = if (termCounts.contains(token)) { termCounts[token] } else { 0 }
+        // Keep the existing non-ASCII substring contract without slicing UTF-8 bytes.
+        if (termFrequency == 0 && cangjieRankHasNonAscii(token) && text.contains(token)) {
+            termFrequency = text.split(token).size - 1
+        }
+        if (termFrequency == 0) { continue }
         let frequency = if (tokenFrequencies.contains(token)) {
             tokenFrequencies[token]
         } else { 0 }
-        score += Float64(documentCount - frequency + 1)
+        let inverseDocumentFrequency = log(1.0 +
+            (Float64(documentCount - frequency) + 0.5) / (Float64(frequency) + 0.5))
+        let tf = Float64(termFrequency)
+        score += inverseDocumentFrequency * tf * (k1 + 1.0) / (tf + lengthNormalization)
     }
     score
 }
@@ -208,7 +239,7 @@ private func cangjieRankDocumentText(doc: CangjieServingDocument): String {
     "${doc.title}\n${doc.text}\n${doc.symbolKey}\n${doc.module}\n${doc.sourceId}\n${doc.citation}"
 }
 
-private func cangjieRankTokens(raw: String): ArrayList<String> {
+private func cangjieRankTokens(raw: String, deduplicate!: Bool = true): ArrayList<String> {
     var normalized = raw.toAsciiLower()
     for (delimiter in ["\n", "\r", "\t", "(", ")", "[", "]", "{", "}", ",", ";",
         ":", "`", "'", "\"", "|", "/", "\\", "=", ".", "_", "-"]) {
@@ -218,7 +249,7 @@ private func cangjieRankTokens(raw: String): ArrayList<String> {
     let seen = HashSet<String>()
     for (part in normalized.split(" ")) {
         let token = cangjieRankCleanToken(part)
-        if (token.toRuneArray().size < 3 || seen.contains(token)) { continue }
+        if (token.toRuneArray().size < 3 || (deduplicate && seen.contains(token))) { continue }
         seen.add(token)
         tokens.add(token)
     }
