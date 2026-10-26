@@ -179,7 +179,15 @@ public func buildCangjieTaskQueryPlan(request: CangjieTaskKnowledgeRequest, reso
     if (request.taskText.trimAscii() != "") {
         plan.add(cangjieQueryPlanItem("KI-02", "task_semantic_search", request.taskText, resolvedSourceSet, "", "task", resolution.versionResolutionId))
         if (resolvedSourceSet == CangjieSourceSets.ALL) {
-            plan.add(cangjieQueryPlanItem("KI-02", "knowledge_atom_lookup", request.taskText,
+            var atomQuery = request.taskText
+            if (request.signature.trimAscii() != "") {
+                atomQuery += "\n" + request.signature
+            }
+            for (tag in request.expectedKnowledgeTags) {
+                let cleaned = tag.trimAscii()
+                if (cleaned != "") { atomQuery += "\n" + cleaned }
+            }
+            plan.add(cangjieQueryPlanItem("KI-02", "knowledge_atom_lookup", atomQuery,
                 CangjieSourceSets.KNOWLEDGE_ATOMS, "", "", resolution.versionResolutionId))
         }
     }
