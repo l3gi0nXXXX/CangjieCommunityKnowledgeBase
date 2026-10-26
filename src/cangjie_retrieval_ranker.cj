@@ -140,10 +140,11 @@ public func rankKnowledgeAtomQueryFields(query: String, semanticQuery: String,
 }
 
 private func cangjieAtomFieldIdentity(document: CangjieServingDocument): String {
-    if (document.documentId != "") { return "id:${document.documentId}" }
+    // Serving summary IDs may collide; retain the complete document identity.
     let key = StringBuilder()
-    key.append("content:")
-    for (value in [document.sourceId, document.recordKind, document.contentHash, document.text]) {
+    key.append("document:")
+    for (value in [document.documentId, document.sourceId, document.recordKind,
+        document.contentHash, document.text]) {
         key.append("${value.toArray().size}:${value}|")
     }
     key.toString()

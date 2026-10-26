@@ -215,4 +215,44 @@ private func fusionSame(first: ArrayList<CangjieRankedServingHit>,
             }
         }
     }
+    @TestCase public func r4fus15CollidingNonemptyDocumentIdsKeepDistinctFacts(): Unit {
+        let first = fusionDocument("one", "alpine quaternion")
+        let second = fusionDocument("two", "alpine quaternion")
+        first.documentId = "same-native-id"; second.documentId = "same-native-id"
+        first.contentHash = "same-summary"; second.contentHash = "same-summary"
+        let hits = rankKnowledgeAtomQueryFields("alpine", "quaternion",
+            ArrayList<CangjieServingDocument>([first, second]), 0)
+        @Expect(hits.size, 2)
+        if (hits.size == 2) {
+            @Expect(hits[0].document.sourceId, "knowledge-atom-one")
+            @Expect(hits[1].document.sourceId, "knowledge-atom-two")
+            for (hit in hits) { @Expect(hit.contributions.size, 2) }
+        }
+    }
+
+    @TestCase public func r4fus16NativeProjectionSummaryCollisionCannotDiscardSources(): Unit {
+        let first = r3AtomRecord("knowledge-atom-one",
+            "Knowledge: alpine quaternion components.\nExample: preserve orientation.")
+        let second = r3AtomRecord("knowledge-atom-two",
+            "Knowledge: alpine quaternion components.\nExample: preserve orientation.")
+        let projection = buildCangjieStudentServingProjection(
+            ArrayList<NormalizedRecord>([first, second]), "native-collision-version")
+        @Expect(projection.valid, true)
+        let documents = ArrayList<CangjieServingDocument>()
+        for (doc in projection.index.documents) {
+            if (doc.sourceSet == CangjieSourceSets.KNOWLEDGE_ATOMS &&
+                doc.recordKind == CangjieServingRecordKinds.DOC_SECTION) { documents.add(doc) }
+        }
+        @Expect(documents.size, 2)
+        if (documents.size == 2) {
+            @Expect(documents[0].documentId, documents[1].documentId)
+            @Expect(documents[0].sourceId != documents[1].sourceId, true)
+            let hits = rankKnowledgeAtomQueryFields("alpine", "quaternion", documents, 0)
+            @Expect(hits.size, 2)
+            if (hits.size == 2) {
+                @Expect(hits[0].document.sourceId != hits[1].document.sourceId, true)
+            }
+        }
+    }
+
 }
