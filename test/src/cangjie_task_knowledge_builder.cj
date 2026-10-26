@@ -86,7 +86,8 @@ public func buildCangjieTaskKnowledgePackFromEvidence(kb: KnowledgeBase, request
         for (item in pack.queryPlan) {
             if (item.queryKind != "knowledge_atom_lookup") { continue }
             let query = cangjieTaskEvidenceQuery(sanitized, item)
-            let result = cangjieTaskServingLookup(index, item, query, pack.targetVersion, atomBudget)
+            let result = cangjieTaskServingLookup(index, item, query, pack.targetVersion, atomBudget,
+                atomSemanticQuery: cangjieTaskAtomSemanticQuery(sanitized))
             if (cangjieTaskAppendHits(pack, records, result.hits, sanitized.budget, atomBudget) > 0) {
                 evidenceHit = true
             }
@@ -252,10 +253,21 @@ private func cangjieTaskCompilerEvidenceQuery(compilerOutput: String): String {
     query
 }
 
-private func cangjieTaskServingLookup(index: CangjieServingIndex, item: CangjieQueryPlanItem, query: String, targetVersion: String, budget: Int64): CangjieServingSearchResult {
+public func cangjieTaskAtomSemanticQuery(request: CangjieTaskKnowledgeRequest): String {
+    let parts = ArrayList<String>()
+    if (request.signature.trimAscii() != "") { parts.add(request.signature) }
+    for (tag in request.expectedKnowledgeTags) {
+        if (tag.trimAscii() != "") { parts.add(tag.trimAscii()) }
+    }
+    String.join(parts.toArray(), delimiter: "\n")
+}
+
+private func cangjieTaskServingLookup(index: CangjieServingIndex, item: CangjieQueryPlanItem, query: String, targetVersion: String, budget: Int64,
+    atomSemanticQuery!: String = ""): CangjieServingSearchResult {
     let sourceSet = if (item.sourceSet == "") { CangjieSourceSets.ALL } else { item.sourceSet }
     if (item.queryKind == "knowledge_atom_lookup") {
-        return cangjieTaskKnowledgeAtomLookup(index, query, targetVersion, budget)
+        return cangjieTaskKnowledgeAtomLookup(index, query, targetVersion, budget,
+            semanticQuery: atomSemanticQuery)
     }
     if ((item.queryKind == "symbol_signature_lookup" || item.queryKind == "import_api_lookup") && item.symbol.trimAscii() != "" && !item.symbol.contains("func ")) {
         let exact = lookupExactSymbol(index, item.symbol, sourceSet: sourceSet, targetVersion: targetVersion, budget: budget)
@@ -278,7 +290,7 @@ private func cangjieTaskServingLookup(index: CangjieServingIndex, item: CangjieQ
 }
 
 private func cangjieTaskKnowledgeAtomLookup(index: CangjieServingIndex, query: String,
-    targetVersion: String, budget: Int64): CangjieServingSearchResult {
+    targetVersion: String, budget: Int64, semanticQuery!: String = ""): CangjieServingSearchResult {
     let documents = ArrayList<CangjieServingDocument>()
     let cleanTarget = cangjieNormalizeTargetVersion(targetVersion)
     for (document in index.documents) {
@@ -294,7 +306,7 @@ private func cangjieTaskKnowledgeAtomLookup(index: CangjieServingIndex, query: S
         documents.add(document)
     }
     let result = CangjieServingSearchResult()
-    result.hits = rankKnowledgeAtomHits(query, documents, budget)
+    result.hits = rankKnowledgeAtomQueryFields(query, semanticQuery, documents, budget)
     if (result.hits.size == 0) {
         result.ok = false
         result.degraded = true

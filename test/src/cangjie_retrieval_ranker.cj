@@ -98,6 +98,57 @@ public func rankKnowledgeAtomHits(query: String, documents: ArrayList<CangjieSer
     out
 }
 
+// Keep task intent and API hints as separate lexical fields so verbose task
+// prose cannot crowd out a concise fact about a declared parameter type.
+public func rankKnowledgeAtomQueryFields(query: String, semanticQuery: String,
+    documents: ArrayList<CangjieServingDocument>, budget: Int64): ArrayList<CangjieRankedServingHit> {
+    if (semanticQuery.trimAscii() == "" || query.trimAscii() == semanticQuery.trimAscii()) {
+        return rankKnowledgeAtomHits(query, documents, budget)
+    }
+    let taskHits = rankKnowledgeAtomHits(query, documents, 0)
+    let semanticHits = rankKnowledgeAtomHits(semanticQuery, documents, 0)
+    if (taskHits.isEmpty()) { return rankKnowledgeAtomHits(semanticQuery, documents, budget) }
+    if (semanticHits.isEmpty()) { return rankKnowledgeAtomHits(query, documents, budget) }
+    let byIdentity = HashMap<String, CangjieRankedServingHit>()
+    let identities = ArrayList<String>()
+    for ((hits, stage) in [(taskHits, "knowledge_atom_task_field"),
+        (semanticHits, "knowledge_atom_semantic_field")]) {
+        for (hit in hits) {
+            let identity = cangjieAtomFieldIdentity(hit.document)
+            if (!byIdentity.contains(identity)) {
+                let combined = CangjieRankedServingHit()
+                combined.document = hit.document
+                combined.rankReason = "knowledge_atom_field_fusion"
+                byIdentity[identity] = combined
+                identities.add(identity)
+            }
+            let combined = byIdentity[identity]
+            let score = 0.5 * hit.score / (1.0 + hit.score)
+            combined.score += score
+            combined.contributions.add(cangjieRankingContribution(stage, score,
+                "equal_weight_bounded_bm25_field"))
+        }
+    }
+    let ranked = ArrayList<CangjieRankedServingHit>()
+    for (identity in identities) { cangjieInsertRankedHit(ranked, byIdentity[identity]) }
+    let result = ArrayList<CangjieRankedServingHit>()
+    for (hit in ranked) {
+        if (budget > 0 && result.size >= budget) { break }
+        result.add(hit)
+    }
+    result
+}
+
+private func cangjieAtomFieldIdentity(document: CangjieServingDocument): String {
+    if (document.documentId != "") { return "id:${document.documentId}" }
+    let key = StringBuilder()
+    key.append("content:")
+    for (value in [document.sourceId, document.recordKind, document.contentHash, document.text]) {
+        key.append("${value.toArray().size}:${value}|")
+    }
+    key.toString()
+}
+
 private func cangjieRankJoinTokens(tokens: ArrayList<String>): String {
     let out = StringBuilder()
     for (token in tokens) {
