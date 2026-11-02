@@ -72,10 +72,17 @@ public func rankKnowledgeAtomHits(query: String, documents: ArrayList<CangjieSer
         let contributions = ArrayList<CangjieRankingContribution>()
         for (stage in rankServingHitStages(normalizedQuery, doc)) {
             // BM25 is the atom lexical score; retain the other shared rank stages.
-            if (stage.stage != "lexical_overlap") { contributions.add(stage) }
+            if (stage.stage != "lexical_overlap" && stage.stage != "relevance_gate") {
+                contributions.add(stage)
+            }
         }
         let specificity = cangjieKnowledgeAtomSpecificity(queryTokens, doc,
             tokenFrequencies, eligible.size, averageLength)
+        // Substring overlap in the shared ranker is not a BM25 term match.
+        // Metadata alone must not create a hit or a second field-fusion vote.
+        if (specificity <= 0.0 && !cangjieKnowledgeAtomHasSelectorRelevance(contributions)) {
+            continue
+        }
         if (specificity > 0.0) {
             contributions.add(cangjieRankingContribution("knowledge_atom_specificity",
                 specificity, "bm25_tf_idf_length_normalized"))
@@ -148,6 +155,17 @@ private func cangjieAtomFieldIdentity(document: CangjieServingDocument): String 
         key.append("${value.toArray().size}:${value}|")
     }
     key.toString()
+}
+
+private func cangjieKnowledgeAtomHasSelectorRelevance(
+    contributions: ArrayList<CangjieRankingContribution>): Bool {
+    for (stage in contributions) {
+        if (stage.score <= 0.0) { continue }
+        if (stage.reason == "exact_symbol_match" || stage.stage == "alias_match" ||
+            stage.stage == "symbol_module_match" || stage.stage == "module_match" ||
+            stage.stage == "negative_rule_relevance") { return true }
+    }
+    false
 }
 
 private func cangjieRankJoinTokens(tokens: ArrayList<String>): String {
