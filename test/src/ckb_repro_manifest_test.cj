@@ -57,7 +57,7 @@ public class CkbReproManifestTest {
             mode: "execution")
         @Expect(execution.ok, true)
         @Expect(execution.treeHash,
-            "sha256:067487a9db8ab787ee209ddaad5c28c02b71ba4005e2096d0e0d54f124d23fc7")
+            "sha256:1682af171b0331137b1b4aec7d441c5b08b7de0d1e9297aeb6524fe95b287493")
         var bundleListed = false
         var plusAuthorityListed = false
         var skillPreservationListed = false

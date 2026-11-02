@@ -277,6 +277,11 @@ public func classifyCkbPathOccurrence(value: String, field: String, sourceId: St
     let result = CkbPortablePathResult()
     result.value = value
     if (value == "") { return ckbPortableClassified(result, "non_filesystem_slash_text", "empty", value) }
+    // A standalone line-comment marker has no filesystem locator to rewrite.
+    // Locator fields and paths following the marker still use the normal rules.
+    if (value == "//" && !ckbPortableLocatorField(field)) {
+        return ckbPortableClassified(result, "non_filesystem_slash_text", "line_comment_marker", value)
+    }
     if (value.contains("{{CKB_PATH:")) {
         return ckbPortableClassified(result, "non_filesystem_slash_text", "portable_placeholder", value)
     }
