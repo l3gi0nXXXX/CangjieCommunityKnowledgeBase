@@ -279,7 +279,7 @@ private func ckbCompletionHash(value:String):Bool{if(value.toRuneArray().size!=6
 private func ckbCompletionCaseId(value:String):Bool{if(value.size!=16||!value.startsWith("CJ-HUMANEVAL-")){return false};for(c in value.toRuneArray()[13..16]){if(c<r'0'||c>r'9'){return false}};true}
 private func ckbCompletionOneOf(value:String,allowed:Array<String>):Bool{for(item in allowed){if(value==item){return true}};false}
 private func ckbCompletionUniqueFields(raw:String,keys:Array<String>):Bool{for(key in keys){if(raw.split("\"${key}\"").size!=2){return false}};true}
-private func ckbCompletionFailureObservationForbidden(raw:String):Bool{let lower=raw.toAsciiLower();for(term in ["authorization","bearer ","api_key","token=","reference solution","testmain.cj","expected:","assert(","/users/","/home/"]){if(lower.contains(term)){return true}};false}
+private func ckbCompletionFailureObservationForbidden(raw:String):Bool{let lower=raw.toAsciiLower();for(term in ["authorization","bearer ","api_key","token=","reference solution","testmain.cj","expected:","assert(","/users/","/home/","cj-humaneval-","hidden_test","expectedoutput","/private/","password","secret","token","assertion line"]){if(lower.contains(term)){return true}};false}
 
 public class CkbP5ClassifierConfig {
     public var label: String = ""
@@ -811,6 +811,14 @@ public func ckbP5CompilerSummaryFromBytes(bytes:Array<UInt8>,failureType:String)
         if(lower.contains("mismatch")){return "test_assertion:mismatch"}
         if(lower.contains("expected")){return "test_assertion:expected_mismatch"}
         if(lower.contains("assert")){return "test_assertion:assertion"}
+    }
+    if(ckbCompletionFailureObservationForbidden(summary)){
+        if(failureType=="test_failure"||failureType=="unit_failure"){
+            if(lower.contains("non-canonical payload")){return "test_value:noncanonical_payload"}
+            if(lower.contains("overflowexception")){return "test_exception:overflow"}
+            return "unit_test_failed_without_assertion_detail"
+        }
+        return if(failureType=="compile_error"){"compile_error_without_diagnostic"}else{"failure_details_redacted"}
     }
     summary
 }
