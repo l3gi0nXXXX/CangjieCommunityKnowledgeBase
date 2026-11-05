@@ -80,6 +80,7 @@ public func parseTeacherContextCandidateSetDirectoryV2(allowedRoot:String,path:S
         if(candidate.candidateSetHash!=benchmarkGapSha256(ckbTeacherV2ManifestEvidence(candidate))||raw!=canonical||manifestDisk!=canonical+"\n"){throw IllegalArgumentException("candidate_set_hash_mismatch")}
         ckbTeacherV2ValidateLaneTruth(root,candidate)
         ckbValidateSkillPreservationCandidate(candidate)
+        ckbValidateRulePreservationCandidate(candidate)
         candidate
     }catch(e:IllegalArgumentException){throw e}catch(_:Exception){throw IllegalArgumentException("candidate_set_schema_invalid")}
 }

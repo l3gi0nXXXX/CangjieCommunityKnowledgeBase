@@ -65,6 +65,18 @@ public func parseStudentRuleCandidateDirectory(rootPath: String): CkbStudentRule
             return c
         }
         let expected = HashSet<String>(["AGENTS.md", "candidate-manifest.json", "operation.json", "tests"])
+        // Inspect the operation before expanding the directory allowlist. Proof
+        // files are admissible only for the explicit Rule preservation policy.
+        if (exists(root.join("preservation-contract.json")) || exists(root.join("preservation-review.json"))) {
+            let operationHeader = JsonValue.fromStr(ckbRulePreservationReadOperation(root)).asObject()
+            if (ckbRulePreservationOperationSemantic(operationHeader)) {
+                if (!ckbRulePreservationOperationObjectValid(operationHeader)) {
+                    c.diagnostic = "candidate_operation_invalid"
+                    return c
+                }
+                expected.add("preservation-contract.json"); expected.add("preservation-review.json")
+            }
+        }
         for (e in Directory.readFrom(root)) {
             if (e.isSymbolicLink() || !expected.contains(e.name)) {
                 c.diagnostic = "rule_candidate_directory_entry_invalid"
@@ -137,8 +149,7 @@ public func parseStudentRuleCandidateDirectory(rootPath: String): CkbStudentRule
             return c
         }
         let operation = JsonValue.fromStr(operationDisk[0].trimAscii()).asObject()
-        if (operation.getFields().size != 6 || ckbRuleString(operation, "schemaVersion") !=
-            "teacher-context-asset-operation-v1" || ckbRuleString(operation, "assetRole") != "rules" ||
+        if (!ckbRulePreservationOperationObjectValid(operation) || ckbRuleString(operation, "assetRole") != "rules" ||
             ckbRuleString(operation, "assetId") != c.ruleId ||
             !["add", "replace"].contains(ckbRuleString(operation, "operation")) || ckbRuleString(operation, "newHash") !=
             c.canonicalHash || (ckbRuleString(operation, "operation") == "add" &&
@@ -157,8 +168,17 @@ public func parseStudentRuleCandidateDirectory(rootPath: String): CkbStudentRule
             c.diagnostic = testDiagnostic
             return c
         }
+        if (ckbRulePreservationOperationSemantic(operation)) {
+            ckbValidateRulePreservationDirectory(root, c, operation)
+        }
         c.verified = true
         c.diagnostic = "ok"
+        c
+    } catch (e: IllegalArgumentException) {
+        c.diagnostic = if (e.message.startsWith("rule_preservation_") ||
+            ["invalid_response_encoding", "candidate_operation_invalid", "candidate_replace_preservation_invalid"].contains(e.message)) {
+            e.message
+        } else { "malformed_json" }
         c
     } catch (_: Exception) {
         c.diagnostic = "malformed_json"

@@ -57,13 +57,15 @@ public class CkbReproManifestTest {
             mode: "execution")
         @Expect(execution.ok, true)
         @Expect(execution.treeHash,
-            "sha256:1682af171b0331137b1b4aec7d441c5b08b7de0d1e9297aeb6524fe95b287493")
+            "sha256:4efcbc287e44aea1602bc30fd2968d4cf0846885a9b7915b80da5ba3d8a86939")
         var bundleListed = false
         var plusAuthorityListed = false
         var skillPreservationListed = false
+        var rulePreservationListed = false
         for (file in critical[1].files) {
             if (file.path == "src/ckb_repro_bundle.cj") { bundleListed = true }
             if (file.path == "src/cangjie_skill_preservation_contract.cj") { skillPreservationListed = true }
+            if (file.path == "src/cangjie_rule_preservation_contract.cj") { rulePreservationListed = true }
             if (file.path == "src/cangjie_humaneval_plus_authority.cj") {
                 plusAuthorityListed = true
             }
@@ -71,6 +73,7 @@ public class CkbReproManifestTest {
         @Expect(bundleListed, true)
         @Expect(plusAuthorityListed, true)
         @Expect(skillPreservationListed, true)
+        @Expect(rulePreservationListed, true)
     }
 
     @TestCase

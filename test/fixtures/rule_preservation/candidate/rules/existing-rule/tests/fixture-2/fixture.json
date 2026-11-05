@@ -1,0 +1,1 @@
+{"schemaVersion":"teacher-asset-fixture-v1","fixtureId":"fixture-2","kind":"negative","sourceClass":"non_humaneval_experiment","content":"Review generic Unicode boundary 中文🙂.","expectedEvidence":"checked-2","fixtureHash":"sha256:e03d87f47ae7e29675b8ebcf5d916243413f39601b8ccc9bdab45ba17be9fea1"}
