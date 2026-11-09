@@ -469,9 +469,17 @@ public func validateCkbReviewedKnowledgeOriginRecord(actual: RawRecord,
 }
 
 public func loadCkbReviewedKnowledgeExportMaterial(options: CkbPublicBuildInputExportOptions,
+    store: FileKnowledgeStore, work: String): (Bool, String, CkbReproReviewedKnowledgeMaterial) {
+    let result = loadCkbReviewedKnowledgeExportMaterials(options, store, work)
+    if (!result[0]) { return (false, result[1], CkbReproReviewedKnowledgeMaterial()) }
+    if (result[2].size != 1) { return (false, "selected_atoms_invalid", CkbReproReviewedKnowledgeMaterial()) }
+    (true, "ok", result[2][0])
+}
+
+public func loadCkbReviewedKnowledgeExportMaterials(options: CkbPublicBuildInputExportOptions,
     store: FileKnowledgeStore, work: String):
-    (Bool, String, CkbReproReviewedKnowledgeMaterial) {
-    let empty = CkbReproReviewedKnowledgeMaterial()
+    (Bool, String, ArrayList<CkbReproReviewedKnowledgeMaterial>) {
+    let empty = ArrayList<CkbReproReviewedKnowledgeMaterial>()
     let context = readStudentContextBundleV2(options.studentContextRoot)
     if (!context.ok || context.validationLevel != "student_validated") {
         return (false, "reviewed_knowledge_origin_context_invalid", empty)
@@ -498,25 +506,31 @@ public func loadCkbReviewedKnowledgeExportMaterial(options: CkbPublicBuildInputE
         return (false, "invalid_response_encoding", empty)
     }
     let parsed = parseBenchmarkGapInputsJsonl(selectedText)
-    if (!parsed.ok || parsed.inputs.size != 1) { return (false, "selected_atoms_invalid", empty) }
+    if (!parsed.ok || parsed.inputs.isEmpty()) { return (false, "selected_atoms_invalid", empty) }
     let curated = curateBenchmarkGapRecords(parsed.inputs)
-    if (!curated.ok || curated.records.size != 1) { return (false, "selected_atoms_invalid", empty) }
-    let value = curated.records[0]; let expected = RawRecord()
-    expected.sourceId = value.sourceId; expected.title = value.title; expected.content = value.chunk
-    expected.metadata = cangjieCopyKnowledgeMetadata(value.metadata); expected.requiresReview = value.requiresReview
-    expected.contentHash = cangjieTypedRecordContentHash(expected.sourceId, expected.content)
-    let snapshot = store.loadActiveSnapshot(); var count: Int64 = 0; var actual = RawRecord()
+    if (!curated.ok || curated.records.size != parsed.inputs.size) { return (false, "selected_atoms_invalid", empty) }
+    let snapshot = store.loadActiveSnapshot()
     if (!snapshot.valid) { return (false, "reviewed_knowledge_origin_snapshot_invalid", empty) }
-    for (record in snapshot.rawRecords) {
-        if (record.sourceId == expected.sourceId) { count += 1; actual = record }
+    let materials = ArrayList<CkbReproReviewedKnowledgeMaterial>()
+    for (value in curated.records) {
+        let expected = RawRecord()
+        expected.sourceId = value.sourceId; expected.title = value.title; expected.content = value.chunk
+        expected.metadata = cangjieCopyKnowledgeMetadata(value.metadata); expected.requiresReview = value.requiresReview
+        expected.contentHash = cangjieTypedRecordContentHash(expected.sourceId, expected.content)
+        var count: Int64 = 0; var actual = RawRecord()
+        for (record in snapshot.rawRecords) {
+            if (record.sourceId == expected.sourceId) { count += 1; actual = record }
+        }
+        if (count != 1) { return (false, "reviewed_knowledge_origin_record_not_unique", empty) }
+        let semantic = validateCkbReviewedKnowledgeOriginRecord(actual, expected)
+        if (semantic != "ok") { return (false, semantic, empty) }
+        let material = makeCkbReproReviewedKnowledgeMaterial(actual, reference.knowledgeCandidateHash,
+            ckbReproBundleHash(frozen[1]), context.knowledgeLineage)
+        let valid = validateCkbReproReviewedKnowledgeMaterial(material)
+        if (!valid.ok) { return (false, valid.diagnostic, empty) }
+        materials.add(material)
     }
-    if (count != 1) { return (false, "reviewed_knowledge_origin_record_not_unique", empty) }
-    let semantic = validateCkbReviewedKnowledgeOriginRecord(actual, expected)
-    if (semantic != "ok") { return (false, semantic, empty) }
-    let material = makeCkbReproReviewedKnowledgeMaterial(actual, reference.knowledgeCandidateHash,
-        ckbReproBundleHash(frozen[1]), context.knowledgeLineage)
-    let valid = validateCkbReproReviewedKnowledgeMaterial(material)
-    (valid.ok, valid.diagnostic, material)
+    (true, "ok", materials)
 }
 
 private func ckbReviewedExportPathsValid(options: CkbPublicBuildInputExportOptions): Bool {
@@ -662,15 +676,17 @@ public func exportCkbReviewedKnowledgeBuildInputs(options: CkbPublicBuildInputEx
         Directory.create(Path(work), recursive: false); workIdentity = ckbReproDirectoryOwnershipIdentity(work)
         if (workIdentity == "") { out.diagnostic = "public_build_input_export_ownership_invalid"; return out }
         let store = FileKnowledgeStore(options.storeRoot)
-        let origin = loadCkbReviewedKnowledgeExportMaterial(options, store, work)
+        let origin = loadCkbReviewedKnowledgeExportMaterials(options, store, work)
         if (!origin[0]) { out.diagnostic = origin[1]; return out }
-        let source = ckbReproReviewedKnowledgeMaterialSource(origin[2])
-        for (existing in loaded.sourceLock.entries) {
-            if (existing.sourceId == source.sourceId || existing.outputPath == source.outputPath) {
-                out.diagnostic = "reviewed_knowledge_source_already_declared"; return out
+        for (material in origin[2]) {
+            let source = ckbReproReviewedKnowledgeMaterialSource(material)
+            for (existing in loaded.sourceLock.entries) {
+                if (existing.sourceId == source.sourceId || existing.outputPath == source.outputPath) {
+                    out.diagnostic = "reviewed_knowledge_source_already_declared"; return out
+                }
             }
+            loaded.sourceLock.entries.add(source); loaded.reviewedKnowledgeMaterials.add(material)
         }
-        loaded.sourceLock.entries.add(source); loaded.reviewedKnowledgeMaterials.add(origin[2])
         let materials = buildCkbSourceMaterialsManifest(loaded.sourceLock)
         if (!validateCkbReproBuildLocks(loaded.sourceLock).ok || !materials.ready) {
             out.diagnostic = "public_build_input_source_lock_invalid"; return out
@@ -683,7 +699,7 @@ public func exportCkbReviewedKnowledgeBuildInputs(options: CkbPublicBuildInputEx
         if (!authority[0]) { out.diagnostic = authority[1]; return out }
         let rebuilt = ckbExportRebuiltInventory(loaded.sourceLock, materials, authority[3], options.outputRoot,
             reviewedKnowledgeMaterials: loaded.reviewedKnowledgeMaterials)
-        if (!rebuilt[0] || rebuilt[4] != parsed[1].expectedRawCount + 1) {
+        if (!rebuilt[0] || rebuilt[4] != parsed[1].expectedRawCount + origin[2].size) {
             out.diagnostic = if (!rebuilt[0]) { rebuilt[1] } else { "public_build_input_inventory_count_mismatch" }
             return out
         }
@@ -712,10 +728,17 @@ public func exportCkbReviewedKnowledgeBuildInputs(options: CkbPublicBuildInputEx
         let sourceContext = readStudentContextBundleV2(options.studentContextRoot)
         let sourceManifest = ckbReproReadSingleFileNoFollow(options.frozenManifestPath, 64 * 1024)
         let baseAgain = loadCkbReproPublicBuildInputs(options.baseRoot, parsed[1], CkbReproFilesystemBundleReadBackend())
-        if (!after[0] || !hashesEqual || !baseAgain.ok || !sourceContext.ok || !sourceManifest[0] ||
+        var originManifestUnchanged = sourceManifest[0]
+        if (sourceManifest[0]) {
+            for (material in origin[2]) {
+                if (ckbReproBundleHash(sourceManifest[1]) != material.originFrozenManifestHash) {
+                    originManifestUnchanged = false
+                }
+            }
+        }
+        if (!after[0] || !hashesEqual || !baseAgain.ok || !sourceContext.ok || !originManifestUnchanged ||
             validateFrozenStudentKnowledgeReference(options.allowedRoot, sourceContext.knowledgeReference,
-                options.frozenManifestPath, store) != "ok" ||
-            ckbReproBundleHash(sourceManifest[1]) != origin[2].originFrozenManifestHash) {
+                options.frozenManifestPath, store) != "ok") {
             out.diagnostic = "reviewed_knowledge_origin_changed"; return out
         }
         out = publishCkbReviewedBuildInputEnvelope(options.outputRoot, options.manifestOutput, manifest, payloads)

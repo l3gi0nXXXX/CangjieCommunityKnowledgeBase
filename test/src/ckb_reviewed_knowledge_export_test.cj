@@ -2,6 +2,7 @@ package cangjie_community_knowledge_base_test
 
 import std.collection.*
 import std.fs.*
+import std.sort.*
 import std.unittest.*
 import std.unittest.testmacro.*
 import stdx.encoding.json.*
@@ -380,6 +381,99 @@ public class CkbReviewedKnowledgeExportTest {
     }
 }
 
+@Test public class CkbMultiAtomReviewedExportTest {
+    @TestCase public func mp01NativeReviewedContextBindsAllThreeOrigins(): Unit {
+        let fixture = kmeOriginAuthorityFixture("multi-three",atomCount:3)
+        try {
+            let result = loadCkbReviewedKnowledgeExportMaterials(fixture.options,
+                FileKnowledgeStore(fixture.options.storeRoot),fixture.workRoot.toString())
+            @Expect(result[0],true); @Expect(result[1],"ok"); @Expect(result[2].size,3)
+            if (result[0]) {
+                let first = result[2][0]
+                for (item in result[2]) {
+                    @Expect(item.originCandidateHash,first.originCandidateHash)
+                    @Expect(item.originFrozenManifestHash,first.originFrozenManifestHash)
+                    @Expect(validateCkbReproReviewedKnowledgeMaterial(item).ok,true)
+                }
+                @Expect(result[2][0].sourceId == result[2][2].sourceId,false)
+            }
+        } finally { remove(fixture.baseRoot,recursive:true); remove(fixture.sourceRoot,recursive:true) }
+    }
+    @TestCase public func mp02SingularInterfaceRetainsOneItemAndRejectsMultiple(): Unit {
+        for (count in [Int64(1),Int64(3)]) {
+            let fixture = kmeOriginAuthorityFixture("multi-singular-${count}",atomCount:count)
+            try {
+                let result = loadCkbReviewedKnowledgeExportMaterial(fixture.options,
+                    FileKnowledgeStore(fixture.options.storeRoot),fixture.workRoot.toString())
+                @Expect(result[0],count==1)
+                @Expect(result[1],if(count==1){"ok"}else{"selected_atoms_invalid"})
+            } finally { remove(fixture.baseRoot,recursive:true); remove(fixture.sourceRoot,recursive:true) }
+        }
+    }
+    @TestCase public func mp03LaterInputTamperPublishesNoOriginReference(): Unit {
+        let fixture = kmeOriginAuthorityFixture("multi-tamper",atomCount:3)
+        try {
+            let path = Path(fixture.options.selectedAtomsPath)
+            let text = try { String.fromUtf8(File.readFrom(path)) }
+                catch (_: Exception) { throw Exception("fixture_encoding_invalid") }
+            let third = parseBenchmarkGapInputsJsonl(text).inputs[2]
+            File.writeTo(path,text.replace(third.candidateHash,benchmarkGapSha256("changed-third")).toArray())
+            let result = loadCkbReviewedKnowledgeExportMaterials(fixture.options,
+                FileKnowledgeStore(fixture.options.storeRoot),fixture.workRoot.toString())
+            @Expect(result[0],false); @Expect(result[2].isEmpty(),true)
+            @Expect(exists(fixture.workRoot.join("origin-reference.json")),false)
+        } finally { remove(fixture.baseRoot,recursive:true); remove(fixture.sourceRoot,recursive:true) }
+    }
+    @TestCase public func mp04CompleteThreeMaterialEnvelopeLoadsEverySource(): Unit {
+        let fixture = kmeOriginAuthorityFixture("multi-envelope",atomCount:3)
+        try {
+            let origin = loadCkbReviewedKnowledgeExportMaterials(fixture.options,
+                FileKnowledgeStore(fixture.options.storeRoot),fixture.workRoot.toString())
+            @Expect(origin[0],true)
+            if (!origin[0]) { return }
+            let payloads = kmePayloads(allMaterials:origin[2])
+            let output = fixture.workRoot.join("artifact")
+            let result = publishCkbReviewedBuildInputEnvelope(output.toString(),
+                output.join("public-build-input-manifest.json").toString(),payloads[0],payloads[1])
+            @Expect(result.diagnostic,"ok")
+            @Expect(result.ok,true); @Expect(result.expectedRawCount,3)
+            if (result.ok) {
+                let loaded = loadCkbReproPublicBuildInputs(output.join("public-build-inputs").toString(),
+                    payloads[0],CkbReproFilesystemBundleReadBackend())
+                @Expect(loaded.ok,true); @Expect(loaded.reviewedKnowledgeMaterials.size,3)
+                for (expected in origin[2]) {
+                    var matched = false
+                    for (actual in loaded.reviewedKnowledgeMaterials) {
+                        if (actual.sourceId == expected.sourceId) {
+                            matched = true
+                            @Expect(renderCkbReproReviewedKnowledgeMaterial(actual),
+                                renderCkbReproReviewedKnowledgeMaterial(expected))
+                        }
+                    }
+                    @Expect(matched,true)
+                }
+            }
+        } finally { remove(fixture.baseRoot,recursive:true); remove(fixture.sourceRoot,recursive:true) }
+    }
+    @TestCase public func mp05DamagedThreeMaterialEnvelopeLeavesNoPartialPublication(): Unit {
+        let fixture = kmeOriginAuthorityFixture("multi-binary-envelope",atomCount:3)
+        try {
+            let origin = loadCkbReviewedKnowledgeExportMaterials(fixture.options,
+                FileKnowledgeStore(fixture.options.storeRoot),fixture.workRoot.toString())
+            @Expect(origin[0],true)
+            if (!origin[0]) { return }
+            let payloads = kmePayloads(allMaterials:origin[2])
+            let old = payloads[1][7]
+            payloads[1][7] = (old[0],old[1],"{malformed 中文🙂")
+            let output = fixture.workRoot.join("rejected")
+            let result = publishCkbReviewedBuildInputEnvelope(output.toString(),
+                output.join("public-build-input-manifest.json").toString(),payloads[0],payloads[1])
+            @Expect(result.ok,false); @Expect(exists(output),false)
+            @Expect(exists(Path(output.toString()+".tmp")),false)
+        } finally { remove(fixture.baseRoot,recursive:true); remove(fixture.sourceRoot,recursive:true) }
+    }
+}
+
 private func kmeArguments(): Array<String> {
     ["ckb-reviewed-knowledge-public-build-input-export",
         "--base-root", "/base", "--base-manifest", "/base-manifest",
@@ -418,24 +512,38 @@ private func kmeCopyRecord(raw: RawRecord): RawRecord {
 }
 
 private func kmePayloads(material!: CkbReproReviewedKnowledgeMaterial = kmeMaterial(),
+    allMaterials!: ArrayList<CkbReproReviewedKnowledgeMaterial> = ArrayList<CkbReproReviewedKnowledgeMaterial>(),
     reviewed!: Bool = true, privateAuthorityIdentityHash!: String = benchmarkGapSha256("synthetic-private-authority")):
     (CkbReproBuildInputManifest, Array<(String, String, String)>) {
     let lock = CkbReproSourceLock()
-    let source = if (reviewed) { ckbReproReviewedKnowledgeMaterialSource(material) } else { ckbC125GeneratedSource() }
-    lock.entries.add(source)
-    let items = ArrayList<CkbReproReviewedKnowledgeMaterial>(); if (reviewed) { items.add(material) }
-    let raw = if (reviewed) { material.record } else { ckbGenericKnowledgeAtomRecordForSource(source)[2] }
-    let raws = ArrayList<RawRecord>(); raws.add(normalizeCkbRawRecordPortablePaths(raw, CkbPortablePathContext()).record)
+    let items = ArrayList<CkbReproReviewedKnowledgeMaterial>()
+    let raws = ArrayList<RawRecord>()
+    if (reviewed) {
+        if (allMaterials.isEmpty()) { items.add(material) } else { items.add(all: allMaterials) }
+        for (item in items) {
+            lock.entries.add(ckbReproReviewedKnowledgeMaterialSource(item))
+            raws.add(normalizeCkbRawRecordPortablePaths(item.record, CkbPortablePathContext()).record)
+        }
+    } else {
+        let source = ckbC125GeneratedSource(); lock.entries.add(source)
+        raws.add(normalizeCkbRawRecordPortablePaths(ckbGenericKnowledgeAtomRecordForSource(source)[2], CkbPortablePathContext()).record)
+    }
     let inventory = inventoryCkbCurrentKnowledgeSources(ArrayList<CangjieTypedRecord>(), raws, lock)
     let selection = buildCkbKnowledgeSelectionManifest(inventory)
     let policyInput = parseCkbPortablePathPolicy(File.readFrom(Path("../reproducibility/manifests/portable-path-policy.json")))
     if (!policyInput[0].ok) { throw Exception("fixture_policy_invalid") }
     let policy = renderCkbPortablePathPolicy(policyInput[1])
+    let inventoryLines = inventory.toArray().map({row => renderCkbReproKnowledgeInventoryRow(row)})
+    let selectionLines = selection.toArray().map({row => renderCkbReproKnowledgeSelectionRow(row)})
+    sort(inventoryLines); sort(selectionLines)
+    let inventoryText = StringBuilder(); let selectionText = StringBuilder()
+    for (line in inventoryLines) { inventoryText.append(line+"\n") }
+    for (line in selectionLines) { selectionText.append(line+"\n") }
     let rows = ArrayList<(String, String, String)>([("build_contract", "build-contract.json", ""),
         ("source_lock", "source-lock.json", renderCkbReproSourceLock(lock)),
         ("source_materials", "source-materials.txt", renderCkbSourceMaterialsManifest(buildCkbSourceMaterialsManifest(lock))),
-        ("knowledge_inventory", "source-inventory.jsonl", renderCkbReproKnowledgeInventoryRow(inventory[0]) + "\n"),
-        ("knowledge_selection", "knowledge-selection.jsonl", renderCkbReproKnowledgeSelectionRow(selection[0]) + "\n"),
+        ("knowledge_inventory", "source-inventory.jsonl", inventoryText.toString()),
+        ("knowledge_selection", "knowledge-selection.jsonl", selectionText.toString()),
         ("portable_policy", "portable-path-policy.json", policy),
         ("api_routes", "api-routes.json", renderCkbReproApiRoutes(ArrayList<String>()))])
     if (reviewed) { rows.add(("knowledge_materials", "knowledge-materials.json", renderCkbReproReviewedKnowledgeMaterials(items))) }
@@ -443,13 +551,13 @@ private func kmePayloads(material!: CkbReproReviewedKnowledgeMaterial = kmeMater
     let manifest = CkbReproBuildInputManifest()
     manifest.schemaVersion = if (reviewed) { "ckb-repro-build-inputs-v2" } else { "ckb-repro-build-inputs-v1" }
     manifest.candidateVersion = if (reviewed) { "仓颉🙂 \"quoted\"" } else { "仓颉🙂" }
-    manifest.targetVersion = "1.0.0"; manifest.expectedRawCount = 1
+    manifest.targetVersion = if (reviewed) { items[0].record.metadata.targetVersion } else { "1.0.0" }; manifest.expectedRawCount = raws.size
     for (payload in payloads) {
         let asset = CkbReproBuildInputAsset(); asset.role = payload[0]; asset.relativePath = payload[1]
         asset.size = payload[2].toArray().size; asset.sha256 = benchmarkGapSha256(payload[2]); manifest.assets.add(asset)
     }
     let contract = CkbReproBuildContract(); contract.schemaVersion = "ckb-repro-build-contract-v1"
-    contract.candidateVersion = manifest.candidateVersion; contract.targetVersion = manifest.targetVersion; contract.expectedRawCount = 1
+    contract.candidateVersion = manifest.candidateVersion; contract.targetVersion = manifest.targetVersion; contract.expectedRawCount = raws.size
     contract.sourceLockHash = manifest.assets[1].sha256; contract.sourceMaterialsHash = manifest.assets[2].sha256
     contract.knowledgeInventoryHash = manifest.assets[3].sha256; contract.knowledgeSelectionHash = manifest.assets[4].sha256
     contract.portablePolicyHash = manifest.assets[5].sha256; contract.apiRoutesHash = manifest.assets[6].sha256

@@ -475,28 +475,47 @@ public func ckbWriteDerivedFrozenKnowledgeReference(store:FileKnowledgeStore,
     try {
         let selectedRaw=selectedDisk[0];let lines=ArrayList<String>()
         for(line in selectedRaw.split("\n")){if(line.trimAscii()!=""){lines.add(line.trimAscii())}}
-        if(lines.size!=1||selectedRaw!=lines[0]+"\n"){out.diagnostic="selected_atoms_count_invalid";return out}
+        let canonicalLines=StringBuilder();for(line in lines){canonicalLines.append(line+"\n")}
+        if(lines.isEmpty()||selectedRaw!=canonicalLines.toString()){out.diagnostic="selected_atoms_count_invalid";return out}
         let parsed=parseBenchmarkGapInputsJsonl(selectedRaw)
-        if(!parsed.ok||parsed.inputs.size!=1){out.diagnostic="selected_atoms_invalid";return out}
-        let selected=parsed.inputs[0];let exactBundle=ckbMcpJsonObjectField(lines[0],"knowledgeAtomTestBundle")
-        if(!selected.knowledgeAtomCandidate||exactBundle==""){out.diagnostic="selected_atoms_invalid";return out}
-        selected.knowledgeAtomTestBundle=exactBundle
-        if(selected.candidateHash!=canonicalBenchmarkGapCandidateHash(selected)){
-            out.diagnostic="selected_atoms_invalid";return out
+        if(!parsed.ok||parsed.inputs.size!=lines.size){out.diagnostic="selected_atoms_invalid";return out}
+        let identities=HashSet<String>();let bundleEvidence=ArrayList<String>()
+        var candidateHash="";var expectedTests:Int64=0
+        for(i in 0..parsed.inputs.size){
+            let selected=parsed.inputs[i];let exactBundle=ckbMcpJsonObjectField(lines[i],"knowledgeAtomTestBundle")
+            if(!selected.knowledgeAtomCandidate||exactBundle==""){out.diagnostic="selected_atoms_invalid";return out}
+            selected.knowledgeAtomTestBundle=exactBundle
+            if(selected.candidateHash!=canonicalBenchmarkGapCandidateHash(selected)){
+                out.diagnostic="selected_atoms_invalid";return out
+            }
+            let atom=validateKnowledgeAtomTestBundle(exactBundle)
+            if(!atom.ok){out.diagnostic=atom.diagnostic;return out}
+            let identity=ckbContextPart(atom.atomId.toAsciiUpper())+
+                ckbContextPart(selected.targetVersion.trimAscii().toAsciiLower())
+            if(!identities.add(identity)){out.diagnostic="selected_atoms_count_invalid";return out}
+            let bundleObject=JsonValue.fromStr(exactBundle).asObject()
+            let atomCandidateHash=ckbContextString(bundleObject,"candidateHash")
+            if(atomCandidateHash!=cangjieKnowledgeAtomCandidateHash(exactBundle)){
+                out.diagnostic="atom_candidate_hash_mismatch";return out
+            }
+            candidateHash=atomCandidateHash
+            expectedTests+=atom.total
+            bundleEvidence.add("${atom.atomId}|${atomCandidateHash}|${benchmarkGapSha256(exactBundle.trimAscii())}")
         }
         let curated=curateBenchmarkGapRecords(parsed.inputs)
-        if(!curated.ok||curated.records.size!=1){out.diagnostic="selected_atoms_invalid";return out}
-        let atom=validateKnowledgeAtomTestBundle(exactBundle)
-        if(!atom.ok){out.diagnostic=atom.diagnostic;return out}
-        let bundleObject=JsonValue.fromStr(exactBundle).asObject()
-        let candidateHash=ckbContextString(bundleObject,"candidateHash")
-        if(candidateHash!=cangjieKnowledgeAtomCandidateHash(exactBundle)){
-            out.diagnostic="atom_candidate_hash_mismatch";return out
+        if(!curated.ok||curated.records.size!=lines.size){out.diagnostic="selected_atoms_invalid";return out}
+        let orderedEvidence=bundleEvidence.toArray();sort(orderedEvidence);let evidenceSeed=StringBuilder()
+        for(value in orderedEvidence){evidenceSeed.append(ckbContextPart(value))}
+        let expectedBundleEvidenceHash=benchmarkGapSha256(evidenceSeed.toString())
+        // Keep historical single-atom references byte identical. A multi-atom
+        // reference identifies the complete, order-independent validated set.
+        if(lines.size>1){
+            candidateHash=benchmarkGapSha256("ckb-frozen-knowledge-candidate-set-v1|"+expectedBundleEvidenceHash)
         }
         let proof=JsonValue.fromStr(proofDisk[0].trimAscii()).asObject()
         let migrations=proof.get("schemaMigrations").getOrThrow().toString()
         let proofBody="{\"schemaVersion\":\"ckb-atom-selection-proof-v2\",\"inputRows\":${ckbContextInt(proof,"inputRows")},\"selected\":${ckbContextInt(proof,"selected")},\"manifestHash\":\"${ckbContextString(proof,"manifestHash")}\",\"aggregateHash\":\"${ckbContextString(proof,"aggregateHash")}\",\"selectionSetHash\":\"${ckbContextString(proof,"selectionSetHash")}\",\"schemaMigrations\":${migrations}"
-        if(proof.getFields().size!=8||ckbContextInt(proof,"inputRows")<1||ckbContextInt(proof,"selected")!=1||
+        if(proof.getFields().size!=8||ckbContextInt(proof,"inputRows")<lines.size||ckbContextInt(proof,"selected")!=lines.size||
             !ckbContextHash(ckbContextString(proof,"manifestHash"))||!ckbContextHash(ckbContextString(proof,"selectionSetHash"))||
             ckbContextString(proof,"aggregateHash")!=benchmarkGapSha256(selectedRaw)||
             ckbContextString(proof,"evidenceHash")!=benchmarkGapSha256(proofBody+"}")||
@@ -504,12 +523,10 @@ public func ckbWriteDerivedFrozenKnowledgeReference(store:FileKnowledgeStore,
             out.diagnostic="selected_atoms_proof_invalid";return out
         }
         let atomSummary=JsonValue.fromStr(atomDisk[0].trimAscii()).asObject()
-        let bundleEvidence="${atom.atomId}|${candidateHash}|${benchmarkGapSha256(exactBundle.trimAscii())}"
-        let expectedBundleEvidenceHash=benchmarkGapSha256("${bundleEvidence.toArray().size}:${bundleEvidence}")
-        let atomBody="{\"ok\":true,\"diagnostic\":\"validated\",\"bundleCount\":1,\"testCount\":${ckbContextInt(atomSummary,"testCount")},\"passed\":${ckbContextInt(atomSummary,"passed")},\"failed\":0,\"selectedAtomsHash\":\"${benchmarkGapSha256(selectedRaw)}\",\"bundleEvidenceHash\":\"${expectedBundleEvidenceHash}\""
+        let atomBody="{\"ok\":true,\"diagnostic\":\"validated\",\"bundleCount\":${lines.size},\"testCount\":${ckbContextInt(atomSummary,"testCount")},\"passed\":${ckbContextInt(atomSummary,"passed")},\"failed\":0,\"selectedAtomsHash\":\"${benchmarkGapSha256(selectedRaw)}\",\"bundleEvidenceHash\":\"${expectedBundleEvidenceHash}\""
         if(atomSummary.getFields().size!=9||!ckbContextBool(atomSummary,"ok")||
-            ckbContextString(atomSummary,"diagnostic")!="validated"||ckbContextInt(atomSummary,"bundleCount")!=1||
-            ckbContextInt(atomSummary,"testCount")<=0||ckbContextInt(atomSummary,"passed")!=ckbContextInt(atomSummary,"testCount")||
+            ckbContextString(atomSummary,"diagnostic")!="validated"||ckbContextInt(atomSummary,"bundleCount")!=lines.size||
+            ckbContextInt(atomSummary,"testCount")!=expectedTests||ckbContextInt(atomSummary,"passed")!=expectedTests||
             ckbContextInt(atomSummary,"failed")!=0||ckbContextString(atomSummary,"evidenceHash")!=benchmarkGapSha256(atomBody+"}")||
             atomDisk[0]!=atomBody+",\"evidenceHash\":\"${ckbContextString(atomSummary,"evidenceHash")}\"}\n"){
             out.diagnostic="atom_test_summary_invalid";return out

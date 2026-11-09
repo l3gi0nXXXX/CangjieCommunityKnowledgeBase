@@ -977,23 +977,25 @@ public class KmeOriginAuthorityFixture {
     }
 }
 
-public func kmeOriginAuthorityFixture(name: String): KmeOriginAuthorityFixture {
-    let source = s3DerivedReferenceFixture("kme-origin-" + name)
+public func kmeOriginAuthorityFixture(name: String, atomCount!: Int64 = 1): KmeOriginAuthorityFixture {
+    let source = if (atomCount == 1) { s3DerivedReferenceFixture("kme-origin-" + name) }
+        else { s3MultiReferenceFixture("kme-origin-" + name, atomCount) }
     var baseRoot = ""
     try {
         let selected = try { String.fromUtf8(File.readFrom(Path(source.options.selectedAtomsPath))) }
             catch (_: Exception) { throw Exception("fixture_encoding_invalid") }
         let curated = curateBenchmarkGapRecords(parseBenchmarkGapInputsJsonl(selected).inputs)
-        if (!curated.ok || curated.records.size != 1) { throw Exception("fixture_curation_invalid") }
-        let snapshot = source.context.store.loadActiveSnapshot(); let normalized = curated.records[0]
-        normalized.metadata.knowledgeVersion = snapshot.activeVersion
-        normalized.metadata.candidateVersion = snapshot.candidateVersion
-        let raw = RawRecord(); raw.sourceId = normalized.sourceId; raw.title = normalized.title
-        raw.content = normalized.chunk; raw.metadata = cangjieCopyKnowledgeMetadata(normalized.metadata)
-        raw.requiresReview = normalized.requiresReview; raw.contentHash = cangjieTypedRecordContentHash(raw.sourceId, raw.content)
-        snapshot.rawRecords.clear(); snapshot.rawRecords.add(raw)
-        snapshot.normalizedRecords.clear(); snapshot.normalizedRecords.add(normalized)
-        snapshot.activeIndex.clear(); snapshot.activeIndex.add(normalized)
+        if (!curated.ok || curated.records.size != atomCount) { throw Exception("fixture_curation_invalid") }
+        let snapshot = source.context.store.loadActiveSnapshot()
+        snapshot.rawRecords.clear(); snapshot.normalizedRecords.clear(); snapshot.activeIndex.clear()
+        for (normalized in curated.records) {
+            normalized.metadata.knowledgeVersion = snapshot.activeVersion
+            normalized.metadata.candidateVersion = snapshot.candidateVersion
+            let raw = RawRecord(); raw.sourceId = normalized.sourceId; raw.title = normalized.title
+            raw.content = normalized.chunk; raw.metadata = cangjieCopyKnowledgeMetadata(normalized.metadata)
+            raw.requiresReview = normalized.requiresReview; raw.contentHash = cangjieTypedRecordContentHash(raw.sourceId, raw.content)
+            snapshot.rawRecords.add(raw); snapshot.normalizedRecords.add(normalized); snapshot.activeIndex.add(normalized)
+        }
         let kb = KnowledgeBase(FakeClock(0))
         if (!kb.restoreActiveSnapshot(snapshot) || !kb.persistActiveSnapshot(source.context.store).ok) {
             throw Exception("fixture_source_commit_failed")
@@ -1786,5 +1788,138 @@ private func s3CopyTree(source: Path, target: Path): Unit {
         if (entry.isDirectory()) { s3CopyTree(entry.path, destination) }
         else if (entry.isRegular()) { File.writeTo(destination, File.readFrom(entry.path)) }
         else { throw IllegalStateException("fixture_tree_entry_invalid") }
+    }
+}
+
+
+// Synthetic multi-atom proofs preserve the existing one-atom fixture contract.
+private func s3MultiReferenceFixture(name: String, count: Int64, reverse!: Bool = false): S3DerivedReferenceFixture {
+    let fixture = s3DerivedReferenceFixture(name)
+    let original = try { String.fromUtf8(File.readFrom(Path(fixture.options.selectedAtomsPath))) }
+        catch (_: Exception) { throw Exception("fixture_encoding_invalid") }
+    let parsed = parseBenchmarkGapInputsJsonl(original)
+    let oldBundle = ckbMcpJsonObjectField(original.trimAscii(), "knowledgeAtomTestBundle")
+    let oldAtomHash = cangjieKnowledgeAtomCandidateHash(oldBundle)
+    let oldInputHash = parsed.inputs[0].candidateHash
+    let lines = ArrayList<String>(); let evidence = ArrayList<String>()
+    for (i in 0..count) {
+        let atomId = "scaffold-abi-contract-${i}"
+        var bundle = oldBundle.replace("scaffold-abi-contract", atomId)
+        let hash = cangjieKnowledgeAtomCandidateHash(bundle)
+        bundle = bundle.replace(oldAtomHash, hash)
+        let input = parseBenchmarkGapInputsJsonl(original).inputs[0]
+        input.knowledgeAtomTestBundle = bundle
+        let nextHash = canonicalBenchmarkGapCandidateHash(input)
+        lines.add(original.replace(oldBundle,bundle).replace(oldInputHash,nextHash))
+        evidence.add("${atomId}|${hash}|${benchmarkGapSha256(bundle)}")
+    }
+    let selected = StringBuilder()
+    for (i in 0..lines.size) { selected.append(lines[if (reverse) { lines.size-1-i } else { i }]) }
+    File.writeTo(Path(fixture.options.selectedAtomsPath), selected.toString().toArray())
+    let proofBody = "{\"schemaVersion\":\"ckb-atom-selection-proof-v2\",\"inputRows\":${count},\"selected\":${count},\"manifestHash\":\"${benchmarkGapSha256("manifest")}\",\"aggregateHash\":\"${benchmarkGapSha256(selected.toString())}\",\"selectionSetHash\":\"${benchmarkGapSha256("selection-set")}\",\"schemaMigrations\":[]"
+    File.writeTo(Path(fixture.options.selectionProofPath), (proofBody+",\"evidenceHash\":\"${benchmarkGapSha256(proofBody+"}")}\"}").toArray())
+    let ordered = evidence.toArray(); sort(ordered); let seed = StringBuilder()
+    for (value in ordered) { seed.append("${value.toArray().size}:${value}") }
+    let evidenceHash = benchmarkGapSha256(seed.toString())
+    let atomBody = "{\"ok\":true,\"diagnostic\":\"validated\",\"bundleCount\":${count},\"testCount\":${count*3},\"passed\":${count*3},\"failed\":0,\"selectedAtomsHash\":\"${benchmarkGapSha256(selected.toString())}\",\"bundleEvidenceHash\":\"${evidenceHash}\""
+    let atomSummary = atomBody+",\"evidenceHash\":\"${benchmarkGapSha256(atomBody+"}")}\"}\n"
+    File.writeTo(Path(fixture.options.atomTestSummaryPath),atomSummary.toArray())
+    let oldManifest = try { String.fromUtf8(File.readFrom(Path(fixture.options.frozenManifestPath))) }
+        catch (_: Exception) { throw Exception("fixture_encoding_invalid") }
+    let manifest = JsonValue.fromStr(oldManifest).asObject()
+    let updated = oldManifest.replace(s3ContextBundleJsonString(manifest,"atomTestArtifactHash"),benchmarkGapSha256(atomSummary))
+    let body = updated.split(",\"evidenceHash\":")[0]
+    File.writeTo(Path(fixture.options.frozenManifestPath),(body+",\"evidenceHash\":\"${benchmarkGapSha256(body+"}")}\"}").toArray())
+    S3DerivedReferenceFixture(fixture.context,fixture.options,
+        benchmarkGapSha256("ckb-frozen-knowledge-candidate-set-v1|"+evidenceHash))
+}
+
+@Test public class CkbMultiAtomFrozenReferenceTest {
+    @TestCase public func mr01TwoAndThreeAtomsHaveCanonicalOrderIndependentIdentity(): Unit {
+        for (count in [Int64(2),Int64(3)]) {
+            let first = s3MultiReferenceFixture("multi-positive-${count}",count)
+            let reverse = s3MultiReferenceFixture("multi-reverse-${count}",count,reverse:true)
+            let a = ckbWriteDerivedFrozenKnowledgeReference(first.context.store,first.options)
+            let b = ckbWriteDerivedFrozenKnowledgeReference(reverse.context.store,reverse.options)
+            @Expect(a.ok,true); @Expect(b.ok,true)
+            @Expect(a.knowledgeCandidateHash,first.candidateHash)
+            @Expect(a.knowledgeCandidateHash,b.knowledgeCandidateHash)
+            if (a.ok) { @Expect(validateFrozenStudentKnowledgeReference(first.context.allowed.toString(),a.referenceJson,first.context.manifest.toString(),first.context.store),"ok") }
+        }
+    }
+    @TestCase public func mr02RepeatedAtomAtAnyPositionIsRejectedWithoutOutput(): Unit {
+        let fixture = s3MultiReferenceFixture("multi-duplicate",3)
+        let text = try { String.fromUtf8(File.readFrom(Path(fixture.options.selectedAtomsPath))) }
+            catch (_: Exception) { throw Exception("fixture_encoding_invalid") }
+        let lines = text.trimAscii().split("\n")
+        File.writeTo(Path(fixture.options.selectedAtomsPath),(lines[0]+"\n"+lines[1]+"\n"+lines[0]+"\n").toArray())
+        @Expect(ckbWriteDerivedFrozenKnowledgeReference(fixture.context.store,fixture.options).diagnostic,"selected_atoms_count_invalid")
+        @Expect(exists(Path(fixture.options.outputPath)),false)
+    }
+    @TestCase public func mr03ThirdOuterCandidateHashCannotBeSkipped(): Unit {
+        let fixture = s3MultiReferenceFixture("multi-last-candidate",3)
+        let text = try { String.fromUtf8(File.readFrom(Path(fixture.options.selectedAtomsPath))) }
+            catch (_: Exception) { throw Exception("fixture_encoding_invalid") }
+        let input = parseBenchmarkGapInputsJsonl(text).inputs[2]
+        File.writeTo(Path(fixture.options.selectedAtomsPath),text.replace(input.candidateHash,benchmarkGapSha256("wrong")).toArray())
+        @Expect(ckbWriteDerivedFrozenKnowledgeReference(fixture.context.store,fixture.options).ok,false)
+        @Expect(exists(Path(fixture.options.outputPath)),false)
+    }
+    @TestCase public func mr04ThirdAtomBundleHashCannotBeSkipped(): Unit {
+        let fixture = s3MultiReferenceFixture("multi-last-bundle",3)
+        let text = try { String.fromUtf8(File.readFrom(Path(fixture.options.selectedAtomsPath))) }
+            catch (_: Exception) { throw Exception("fixture_encoding_invalid") }
+        let line = text.trimAscii().split("\n")[2]
+        let old = ckbMcpJsonObjectField(line,"knowledgeAtomTestBundle")
+        let changed = old.replace("scaffold-abi-contract-2","changed-atom")
+        File.writeTo(Path(fixture.options.selectedAtomsPath),text.replace(old,changed).toArray())
+        @Expect(ckbWriteDerivedFrozenKnowledgeReference(fixture.context.store,fixture.options).ok,false)
+        @Expect(exists(Path(fixture.options.outputPath)),false)
+    }
+    @TestCase public func mr05SelectionCountAndAggregateTamperFailClosed(): Unit {
+        for (field in ["selected","aggregateHash"]) {
+            let fixture = s3MultiReferenceFixture("multi-proof-${field}",3)
+            let text = try { String.fromUtf8(File.readFrom(Path(fixture.options.selectionProofPath))) }
+                catch (_: Exception) { throw Exception("fixture_encoding_invalid") }
+            let changed = if (field=="selected") { text.replace("\"selected\":3","\"selected\":2") }
+                else { text.replace(s3ContextBundleJsonString(JsonValue.fromStr(text).asObject(),field),benchmarkGapSha256("wrong")) }
+            File.writeTo(Path(fixture.options.selectionProofPath),changed.toArray())
+            @Expect(ckbWriteDerivedFrozenKnowledgeReference(fixture.context.store,fixture.options).ok,false)
+            @Expect(exists(Path(fixture.options.outputPath)),false)
+        }
+    }
+    @TestCase public func mr06AllSummaryCountsAndEvidenceAreBound(): Unit {
+        for ((before,after) in [("\"bundleCount\":3","\"bundleCount\":2"),("\"testCount\":9","\"testCount\":6"),("\"passed\":9","\"passed\":6"),("\"failed\":0","\"failed\":1")]) {
+            let fixture = s3MultiReferenceFixture("multi-summary-${benchmarkGapSha256(before).replace("sha256:","")}",3)
+            let text = try { String.fromUtf8(File.readFrom(Path(fixture.options.atomTestSummaryPath))) }
+                catch (_: Exception) { throw Exception("fixture_encoding_invalid") }
+            File.writeTo(Path(fixture.options.atomTestSummaryPath),text.replace(before,after).toArray())
+            @Expect(ckbWriteDerivedFrozenKnowledgeReference(fixture.context.store,fixture.options).ok,false)
+            @Expect(exists(Path(fixture.options.outputPath)),false)
+        }
+    }
+    @TestCase public func mr07MalformedUnicodeBinaryAndNoncanonicalLinesAreIsolated(): Unit {
+        for (mode in ["empty","missing-lf","blank-line","malformed","binary"]) {
+            let fixture = s3MultiReferenceFixture("multi-format-${mode}",3)
+            let text = try { String.fromUtf8(File.readFrom(Path(fixture.options.selectedAtomsPath))) }
+                catch (_: Exception) { throw Exception("fixture_encoding_invalid") }
+            let changed = if(mode=="empty"){ "" } else if(mode=="missing-lf"){text.trimAscii()}
+                else if(mode=="blank-line"){text+"\n"}else{"{malformed 中文🙂\n"}
+            File.writeTo(Path(fixture.options.selectedAtomsPath),if(mode=="binary"){[UInt8(255),UInt8(254)]}else{changed.toArray()})
+            @Expect(ckbWriteDerivedFrozenKnowledgeReference(fixture.context.store,fixture.options).ok,false)
+            @Expect(exists(Path(fixture.options.outputPath)),false)
+        }
+    }
+    @TestCase public func mr08MultiReferenceReplayIsImmutableAndConflictPreservesOwner(): Unit {
+        let fixture = s3MultiReferenceFixture("multi-replay",3)
+        let first = ckbWriteDerivedFrozenKnowledgeReference(fixture.context.store,fixture.options)
+        @Expect(first.ok,true)
+        let second = ckbWriteDerivedFrozenKnowledgeReference(fixture.context.store,fixture.options)
+        @Expect(second.referenceHash,first.referenceHash)
+        if (first.ok) {
+            File.writeTo(Path(fixture.options.outputPath),"existing owner 中文🙂\n".toArray())
+            @Expect(ckbWriteDerivedFrozenKnowledgeReference(fixture.context.store,fixture.options).diagnostic,"frozen_knowledge_reference_output_conflict")
+            @Expect(File.readFrom(Path(fixture.options.outputPath)),"existing owner 中文🙂\n".toArray())
+        }
     }
 }
