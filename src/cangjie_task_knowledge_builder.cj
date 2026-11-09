@@ -100,7 +100,8 @@ public func buildCangjieTaskKnowledgePackFromEvidence(kb: KnowledgeBase, request
         if (item.queryKind != "required_knowledge_lookup") { continue }
         let query = cangjieTaskEvidenceQuery(sanitized, item)
         let result = cangjieTaskServingLookup(index, item, query, pack.targetVersion, sanitized.budget)
-        if (cangjieTaskAppendHits(pack, records, result.hits, sanitized.budget, 1) > 0) {
+        if (cangjieTaskHasCitedHit(pack, result.hits) ||
+            cangjieTaskAppendHits(pack, records, result.hits, sanitized.budget, 1) > 0) {
             evidenceHit = true
             if (item.requiredTag != "") {
                 cangjieTaskMarkCoverage(pack.coverage, item.requiredTag, "covered", "evidence_hit")
@@ -119,7 +120,7 @@ public func buildCangjieTaskKnowledgePackFromEvidence(kb: KnowledgeBase, request
         let remaining = sanitized.budget - pack.citations.size
         if (remaining <= 0) { break }
         let query = cangjieTaskEvidenceQuery(sanitized, item)
-        let result = cangjieTaskServingLookup(index, item, query, pack.targetVersion, remaining)
+        let result = cangjieTaskServingLookup(index, item, query, pack.targetVersion, sanitized.budget)
         if (cangjieTaskAppendHits(pack, records, result.hits, sanitized.budget, remaining) > 0) {
             evidenceHit = true
             if (item.requiredTag != "") {
@@ -286,7 +287,17 @@ private func cangjieTaskServingLookup(index: CangjieServingIndex, item: CangjieQ
     request.sourceSet = sourceSet
     request.targetVersion = targetVersion
     request.budget = budget
-    searchHybridServingIndex(index, request)
+    let fallback = searchHybridServingIndex(index, request)
+    if (sourceSet == CangjieSourceSets.ALL &&
+        (item.queryKind == "required_knowledge_lookup" || item.queryKind == "task_semantic_search")) {
+        let atoms = cangjieTaskKnowledgeAtomLookup(index, query, targetVersion, budget)
+        if (atoms.hits.size > 0) {
+            for (hit in fallback.hits) { atoms.hits.add(hit) }
+            atoms.evidenceHash = servingEvidenceHash(atoms.hits)
+            return atoms
+        }
+    }
+    fallback
 }
 
 private func cangjieTaskKnowledgeAtomLookup(index: CangjieServingIndex, query: String,
@@ -317,12 +328,27 @@ private func cangjieTaskKnowledgeAtomLookup(index: CangjieServingIndex, query: S
     result
 }
 
+private func cangjieTaskHasCitedHit(pack: CangjieTaskKnowledgePack,
+    hits: ArrayList<CangjieRankedServingHit>): Bool {
+    for (hit in hits) {
+        for (citation in pack.citations) {
+            if (citation.sourceId == hit.document.sourceId && citation.knowledgeVersion == pack.knowledgeVersion) { return true }
+        }
+    }
+    false
+}
+
 private func cangjieTaskAppendHits(pack: CangjieTaskKnowledgePack, records: ArrayList<NormalizedRecord>,
     hits: ArrayList<CangjieRankedServingHit>, citationBudget: Int64, hitLimit: Int64): Int64 {
     var selected: Int64 = 0
     for (hit in hits) {
         if (selected >= hitLimit) { break }
         let doc = hit.document
+        var alreadyCited = false
+        for (citation in pack.citations) {
+            if (citation.sourceId == doc.sourceId) { alreadyCited = true; break }
+        }
+        if (alreadyCited) { continue }
         if (!cangjieTaskAddCitation(pack, doc.sourceId, doc.citation, citationBudget)) {
             continue
         }
