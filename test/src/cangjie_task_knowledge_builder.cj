@@ -111,6 +111,20 @@ public func buildCangjieTaskKnowledgePackFromEvidence(kb: KnowledgeBase, request
         }
     }
 
+    // Keep the atom field-fusion order after required coverage, before
+    // task-only optional lookups can consume the remaining response slots.
+    for (item in pack.queryPlan) {
+        if (item.queryKind != "knowledge_atom_lookup") { continue }
+        let remaining = sanitized.budget - pack.citations.size
+        if (remaining <= 0) { break }
+        let query = cangjieTaskEvidenceQuery(sanitized, item)
+        let result = cangjieTaskServingLookup(index, item, query, pack.targetVersion,
+            sanitized.budget, atomSemanticQuery: cangjieTaskAtomSemanticQuery(sanitized))
+        if (cangjieTaskAppendHits(pack, records, result.hits, sanitized.budget, remaining) > 0) {
+            evidenceHit = true
+        }
+    }
+
     // Fill the remaining aggregate budget with optional query-plan evidence.
     for (item in pack.queryPlan) {
         if (item.queryKind == "knowledge_atom_lookup" ||
