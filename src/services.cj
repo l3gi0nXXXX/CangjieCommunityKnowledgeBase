@@ -6878,7 +6878,9 @@ public class FileKnowledgeStore {
         if (!exists(path)) { return "missing" }
         let digest = SHA256()
         try (file = File(path, OpenMode.Read)) {
-            let buffer = Array<Byte>(65536, repeat: 0)
+            let length = file.length
+            let capacity = if (length >= 65536) { 65536 } else if (length <= 0) { 1 } else { length }
+            let buffer = Array<Byte>(capacity, repeat: 0)
             while (true) {
                 let read = file.read(buffer)
                 if (read <= 0) { break }
