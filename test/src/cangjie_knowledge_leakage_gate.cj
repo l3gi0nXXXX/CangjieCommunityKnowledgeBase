@@ -378,6 +378,7 @@ private func cangjieLeakageTextDiagnostic(field: String, raw: String,
         clean.contains("visible-benchmark/") || clean.contains("curated-gap-") || clean.contains("eval-support-")) {
         return cangjieLeakageRejected(field, "student_knowledge_leakage_blocked")
     }
+    if (authority.fingerprintSet.size == 0) { return CangjieStudentKnowledgeDiagnostic() }
     let runes = clean.toRuneArray()
     var start: Int64 = 0
     while (start + 48 <= runes.size) {
