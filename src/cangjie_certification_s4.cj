@@ -176,7 +176,40 @@ public func ckbS4PublicStarterProtocolV1(): String {
     "Public starter interface contract: authority-bound-v1.\n"
 }
 
+public func ckbS4PublicScopeProtocolV1(): String {
+    "Pre-submit audit contract: public-scope-v1.\n"
+}
+
+private func renderCkbS4PublicScopePrompt(assets: CkbS4FrozenContextAssets): String {
+    if (ckbS4FrozenAssetsDiagnostic(assets) != "ok") { return "" }
+    // The framework checklist must not reactivate superseded, task-specific rules.
+    let checklist = "The public task and its supplied scaffold define correctness. " +
+        "Apply only Rules and Skills whose Trigger, Scope, or Applicability matches the public task. " +
+        "Resolve explicit supersedes relations before applying guidance. " +
+        "Do not restore superseded requirements through this checklist. " +
+        "Preserve every applicable nonconflicting obligation. " +
+        "Choose an implementation satisfying the effective public contract. Do not impose an algorithm, tolerance, proof condition, or fallback from unrelated or superseded guidance. " +
+        "Perform one static final review of the actual implementation: check admitted input domains, empty and singleton cases, zero and sign partitions, Unicode length units, and required arithmetic intermediates. " +
+        "Do not infer input restrictions from examples or from the return type. " +
+        "Check every reachable return against the effective public result condition; helper names and comments do not establish correctness. " +
+        "Verify each API against the visible scaffold or supplied versioned evidence, including receiver, parameters, and return type. " +
+        "Preserve the required package, imports, public signature, and supplied helper interfaces. " +
+        "Emit one compact raw JSON object with only solution_cj and nothing else: no reasoning, prose, Markdown, or code fence. " +
+        "Encode source line breaks inside the JSON string as \\n. " +
+        "The decoded solution_cj must begin with package as a complete source, or directly with the required public func declaration as a scaffold completion. " +
+        "Do not call tools or execute commands. Submit exactly one completion.\n"
+    "## Generation protocol\n\n" + assets.protocol +
+        "\n\n## Public task\n\n" + assets.publicTask +
+        "\n\n## Student rules\n\n" + assets.rules +
+        "\n\n## Student skill\n\n" + assets.skill +
+        "\n\n## Frozen knowledge\n\n" + assets.knowledge +
+        "\n\n## Pre-submit checklist\n\n" + checklist
+}
+
 public func renderCkbS4CompletionPrompt(assets: CkbS4FrozenContextAssets): String {
+    if (assets.protocol.endsWith(ckbS4PublicScopeProtocolV1())) {
+        return renderCkbS4PublicScopePrompt(assets)
+    }
     var base = renderCkbS4CompletionPromptBase(assets)
     // Old frozen assets must still render byte-for-byte; the new protocol is frozen
     // together with the authority-bound public sources before the first model call.
