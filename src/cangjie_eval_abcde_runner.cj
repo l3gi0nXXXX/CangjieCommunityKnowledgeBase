@@ -1529,26 +1529,39 @@ func ckbAbcdeRecoverCompletedGenerationFromP8(args: Array<String>, runRoot: Stri
     expectedInputHash: String): (Int64, String) {
     let options = parseCkbAbcdeRunnerOptions(args)
     if (options.runMode != "certification" || !options.generateOnly || options.evaluateFrozen ||
-        options.generationProtocol != "completion-only-v1" || options.caseStart != 0 ||
+        options.caseStart != 0 ||
         options.caseEnd != 163 || options.groups.size != 1 || options.groups[0] != CkbAbcdeGroups.D ||
         runRoot != Path(options.runsRoot).join(options.runId).toString() ||
         !ckbAbcdeStrictSha256(expectedInputHash) ||
-        exists(Path(runRoot).join(CKB_ABCDE_GENERATION_SEAL_FILE))) { return (1, "") }
+        exists(Path(runRoot).join(CKB_ABCDE_GENERATION_SEAL_FILE))) { return (1, "generation_recovery_arguments_invalid") }
+    // P8 argv binds the manifest; completion protocol/context are loaded from it,
+    // exactly as on the fresh native runner path, before checking completion state.
+    let manifestBytes = try { File.readFrom(Path(options.certificationRunManifestPath)) }
+        catch (_: Exception) { return (1, "run_manifest_unreadable") }
+    let manifestDiagnostic = applyCkbAbcdeFrozenRunManifest(options, manifestBytes)
+    if (manifestDiagnostic != "ok") { return (1, manifestDiagnostic) }
+    let completionDiagnostic = ckbAbcdeCompletionOptionsDiagnostic(options)
+    if (completionDiagnostic != "ok") { return (1, completionDiagnostic) }
     try {
         let snapshot = ckbAbcdeGenerationSealBody(runRoot)
-        if (snapshot == "" || benchmarkGapSha256(snapshot) != expectedInputHash ||
-            ckbAbcdeFreezeS4RunAssets(options, runRoot, true) != "ok" ||
-            ckbAbcdeReadText("${runRoot}/run-manifest.json").trimAscii() !=
-                ckbAbcdeReadText(options.certificationRunManifestPath).trimAscii()) { return (1, "") }
+        if (snapshot == "" || benchmarkGapSha256(snapshot) != expectedInputHash) {
+            return (1, "generation_recovery_input_hash_mismatch")
+        }
+        let contextDiagnostic = ckbAbcdeFreezeS4RunAssets(options, runRoot, true)
+        if (contextDiagnostic != "ok") { return (1, contextDiagnostic) }
+        if (ckbAbcdeReadText("${runRoot}/run-manifest.json").trimAscii() !=
+            ckbAbcdeReadText(options.certificationRunManifestPath).trimAscii()) {
+            return (1, "generation_recovery_manifest_mismatch")
+        }
         let plans = ArrayList<CkbAbcdeGenerationRecoveryCase>()
         for (index in 0..164) {
             let groupRoot = "${runRoot}/cases/${ckbAbcdeCaseId(index)}/${CkbAbcdeGroups.D}"
             let plan = ckbAbcdeReadRecoverableGenerationCase(groupRoot)
-            if (!plan.ok) { return (1, "") }
+            if (!plan.ok) { return (1, "generation_recovery_case_invalid:" + ckbAbcdeCaseId(index) + ":" + plan.diagnostic) }
             plans.add(plan)
         }
         // Nothing has been written yet. Reject any change during validation.
-        if (ckbAbcdeGenerationSealBody(runRoot) != snapshot) { return (1, "") }
+        if (ckbAbcdeGenerationSealBody(runRoot) != snapshot) { return (1, "generation_recovery_input_drift") }
         let normalized = ArrayList<String>()
         for (index in 0..164) {
             let plan = plans[index]
@@ -1560,7 +1573,7 @@ func ckbAbcdeRecoverCompletedGenerationFromP8(args: Array<String>, runRoot: Stri
                 rename(originalFailure.toString(), to: Path(groupRoot).join(
                     "strict-generation-failure.original.json").toString(), overwrite: false)
             }
-            if (ckbAbcdeFreezeCompletion("${groupRoot}/frozen-completion", plan.completion) != "ok") { return (1, "") }
+            if (ckbAbcdeFreezeCompletion("${groupRoot}/frozen-completion", plan.completion) != "ok") { return (1, "generation_recovery_freeze_failed") }
             let evidence = "{\"answerHash\":\"${plan.completion.answerHash}\",\"completionCount\":1,\"toolCallCount\":0,\"executionFeedbackCount\":0,\"interrupted\":false,\"generatedTokenCount\":1,\"checkpointRecovered\":false}"
             ckbAbcdeWriteText("${groupRoot}/generation-evidence.json", evidence + "\n")
             ckbAbcdeWriteText("${groupRoot}/answer-freeze.json",
@@ -1577,11 +1590,11 @@ func ckbAbcdeRecoverCompletedGenerationFromP8(args: Array<String>, runRoot: Stri
         if (!ckbAbcdeWriteRunnerProvenance(options, runRoot,
             ckbAbcdeStrictJsonString(manifest, "certificationBinaryHash"),
             ckbAbcdeStrictJsonString(manifest, "certificationHttpLaunchSpecHash"),
-            ckbAbcdeStrictJsonString(manifest, "certificationHttpCommandHash"))) { return (1, "") }
+            ckbAbcdeStrictJsonString(manifest, "certificationHttpCommandHash"))) { return (1, "generation_recovery_provenance_failed") }
         let seal = ckbAbcdeCreateGenerationSeal(runRoot)
-        if (!ckbAbcdeGenerationSealHash(seal)) { return (1, "") }
+        if (!ckbAbcdeGenerationSealHash(seal)) { return (1, "generation_recovery_seal_failed") }
         (0, seal)
-    } catch (_: Exception) { (1, "") }
+    } catch (_: Exception) { (1, "generation_recovery_io_failure") }
 }
 
 func runCangjieEvalAbcdeFromP8(args: Array<String>, runRoot: String,

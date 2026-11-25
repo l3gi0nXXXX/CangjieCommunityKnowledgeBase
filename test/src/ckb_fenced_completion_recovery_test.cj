@@ -1,6 +1,6 @@
 package cangjie_community_knowledge_base_test
 
-import std.fs.{Directory, File, Path, remove}
+import std.fs.{Directory, File, Path, canonicalize, remove}
 import std.unittest.*
 import std.unittest.testmacro.*
 
@@ -161,6 +161,36 @@ public class CkbFencedCompletionRecoveryTest {
         let missingEvaluator = parseCkbReproVerifyOptions(["--mode", "run-certify",
             "--recover-generation-input-hash", hash])
         @Expect(missingEvaluator.diagnostic, "resume_evaluator_identity_required")
+    }
+
+    @TestCase
+    public func fr06P8ArgumentsHydrateManifestBeforeProtocolChecks(): Unit {
+        let root = fcrCaseFixture("fr06")
+        try {
+            let runtime = root.join("fake-runtime")
+            File.writeTo(runtime, "fixture, never executed".toArray())
+            let runtimePath = canonicalize(runtime).toString()
+            let plain = benchmarkGapSha256("fixture").replace("sha256:", "")
+            let hash = "sha256:" + plain
+            let manifest = "{\"generationProtocol\":\"completion-only-v1\",\"samplesPerCase\":1," +
+                "\"datasetVersion\":\"fixture\",\"knowledgeVersion\":\"fixture\",\"modelVersion\":\"GLM-5.2\",\"providerIdentityHash\":\"" + hash + "\"," +
+                "\"skillBundleHash\":\"" + plain + "\",\"samplingCapabilityHash\":\"" + plain + "\",\"outputSchemaHash\":\"" + plain + "\"," +
+                "\"studentContextRoot\":\"/missing-fake-context\",\"studentContextManifestHash\":\"" + hash + "\",\"studentContextCompositeHash\":\"" + hash + "\",\"combinationAuditHash\":\"" + hash + "\"," +
+                "\"providerPromptCapabilityPath\":\"/missing-fake-capability\",\"providerPromptCapabilityHash\":\"" + hash + "\",\"effectivePromptByteBudget\":188416," +
+                "\"studentContextCandidateRoot\":\"/missing-fake-candidate\",\"studentContextCandidateSetHash\":\"" + hash + "\",\"completionControlPath\":\"/missing-fake-control\",\"completionControlHash\":\"" + hash + "\"," +
+                "\"providerIdentityPath\":\"/missing-fake-provider\",\"providerRuntimeExecutablePath\":\"" + ckbAbcdeJsonEscape(runtimePath) + "\"}"
+            let manifestPath = root.join("run-manifest.json")
+            File.writeTo(manifestPath, manifest.toArray())
+            let args = ["--run-mode", "certification", "--generate-only", "--groups", "D",
+                "--runs-root", root.parent.toString(), "--run-id", root.toString().replace(root.parent.toString() + "/", ""),
+                "--case-start", "0", "--case-end", "163",
+                "--claude-bin", runtimePath, "--certification-run-manifest", manifestPath.toString()]
+            @Expect(parseCkbAbcdeRunnerOptions(args).generationProtocol, "")
+            let result = ckbAbcdeRecoverCompletedGenerationFromP8(args, root.toString(), hash)
+            @Expect(result[0], 1)
+            @Expect(result[1], "student_validation_identity_invalid")
+            @Expect(File.readFrom(runtime) == "fixture, never executed".toArray(), true)
+        } finally { remove(root, recursive: true) }
     }
 
 }

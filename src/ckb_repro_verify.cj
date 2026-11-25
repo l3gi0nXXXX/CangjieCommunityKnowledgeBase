@@ -758,7 +758,12 @@ public class CkbInProcessReproRunnerInvoker <: CkbReproRunnerInvoker {
             return (1, "")
         }
         if (this.recoverGenerationInputHash != "") {
-            return ckbAbcdeRecoverCompletedGenerationFromP8(args, runRoot, this.recoverGenerationInputHash)
+            let recovered = ckbAbcdeRecoverCompletedGenerationFromP8(args, runRoot, this.recoverGenerationInputHash)
+            if (recovered[0] != 0) {
+                this.recoveryDiagnostic = recovered[1]
+                return (1, "")
+            }
+            return recovered
         }
         runCangjieEvalAbcdeFromP8(args, runRoot, "")
     }
