@@ -661,6 +661,21 @@ private func ckbAbcdeNativeStructuredResult(events: ArrayList<JsonObject>): CkbA
     result
 }
 
+// Only remove one unambiguous outer JSON fence. The decoded program is unchanged.
+private func ckbAbcdeCompletionJsonPayload(payload: String): String {
+    let lines = payload.trimAscii().split("\n")
+    if (lines.size < 3) { return payload }
+    let opening = lines[0].trimAscii()
+    if ((opening != "```json" && opening != "```") ||
+        lines[lines.size - 1].trimAscii() != "```") { return payload }
+    let body = StringBuilder()
+    for (index in 1..lines.size - 1) {
+        if (index > 1) { body.append("\n") }
+        body.append(lines[index])
+    }
+    body.toString()
+}
+
 private func ckbAbcdeTerminalTextResult(events:ArrayList<JsonObject>,terminal:JsonObject):CkbAbcdeNativeStructuredResult{
     let result=CkbAbcdeNativeStructuredResult();result.present=true
     var initCount:Int64=0;var observedModel="";var toolEvents:Int64=0;var textCount:Int64=0;var text="";var textModel=""
@@ -681,8 +696,9 @@ private func ckbAbcdeTerminalTextResult(events:ArrayList<JsonObject>,terminal:Js
     let payload=try{ckbAbcdeManifestString(terminal,"result")}catch(_:Exception){result.diagnostic="completion_schema_invalid";return result}
     if(text!=payload){result.diagnostic="completion_schema_invalid";return result}
     try{
-        let object=JsonValue.fromStr(payload).asObject()
-        if(object.getFields().size!=1||!ckbAbcdeSingleSolutionField(payload)){result.diagnostic="completion_schema_invalid";return result}
+        let normalized = ckbAbcdeCompletionJsonPayload(payload)
+        let object=JsonValue.fromStr(normalized).asObject()
+        if(object.getFields().size!=1||!ckbAbcdeSingleSolutionField(normalized)){result.diagnostic="completion_schema_invalid";return result}
         let solution=ckbAbcdeManifestString(object,"solution_cj")
         if(solution.toArray().size>262144){result.diagnostic="solution_too_large";return result}
         if(solution==""){result.diagnostic="completion_empty";return result}
@@ -1440,6 +1456,132 @@ public func runCangjieEvalAbcde(args: Array<String>): Int64 {
         return 1
     }
     runCangjieEvalAbcdeCore(args, false, false)
+}
+
+public class CkbAbcdeGenerationRecoveryCase {
+    public var ok: Bool = false
+    public var diagnostic: String = "generation_recovery_case_invalid"
+    public var completion: CkbAbcdeSingleCompletion = CkbAbcdeSingleCompletion()
+    public var needsFreeze: Bool = false
+    public var transcriptHash: String = ""
+    public init() {}
+}
+
+// Read the already selected business sample; never execute a provider or verifier.
+public func ckbAbcdeReadRecoverableGenerationCase(groupRoot: String): CkbAbcdeGenerationRecoveryCase {
+    let result = CkbAbcdeGenerationRecoveryCase()
+    try {
+        let root = Path(groupRoot)
+        let transcript = File.readFrom(root.join("claude-transcript.jsonl"))
+        result.transcriptHash = ckbAbcdeBytesHash(transcript)
+        let selected = JsonValue.fromStr(ckbAbcdeReadText(root.join("attempt-evidence.json").toString())).asObject()
+        if (ckbAbcdeStrictJsonInt(selected, "sampleAttemptCount", 0) != 1 ||
+            ckbAbcdeStrictJsonInt(selected, "selectedBusinessSample", 0) != 1 ||
+            ckbAbcdeStrictJsonInt(selected, "unresolvedTransport", -1) != 0) { return result }
+        var businessSamples: Int64 = 0
+        for (line in ckbAbcdeReadText(root.join("claude-attempts.jsonl").toString()).split("\n")) {
+            if (line.trimAscii() == "") { continue }
+            let attempt = JsonValue.fromStr(line).asObject()
+            if (ckbAbcdeStrictJsonString(attempt, "classification") != "business_sample") { continue }
+            businessSamples += 1
+            if (ckbAbcdeStrictJsonInt(attempt, "sampleAttempt", 0) != 1 ||
+                ckbAbcdeStrictJsonInt(attempt, "exitCode", -1) != 0 ||
+                !ckbAbcdeStrictJsonBool(attempt, "completeResult") ||
+                !ckbAbcdeStrictJsonBool(attempt, "identityMatched") ||
+                ckbAbcdeStrictJsonInt(attempt, "transportAttempt", 0) !=
+                    ckbAbcdeStrictJsonInt(selected, "selectedTransportAttempt", -1) ||
+                ckbAbcdeStrictJsonString(attempt, "transcriptHash") != result.transcriptHash) { return result }
+        }
+        if (businessSamples != 1) { return result }
+        let parsed = ckbAbcdeExtractSingleCompletion(transcript)
+        if (!parsed.ok) { result.diagnostic = parsed.diagnostic; return result }
+        let assessed = ckbAbcdeAssessSample(String.fromUtf8(transcript), "GLM-5.2")
+        if (!assessed.completeResult || !assessed.identityMatched || assessed.toolEventCount != 0) { return result }
+        let starter = String.fromUtf8(File.readFrom(root.join("authoritative-workspace/src/solution.cj")))
+        let bound = ckbAbcdeBindCompletionToScaffold(starter, parsed.solutionCj)
+        if (!bound.ok) { result.diagnostic = bound.diagnostic; return result }
+        let frozen = root.join("frozen-completion/solution.cj")
+        if (exists(frozen)) {
+            let source = File.readFrom(frozen)
+            let generation = JsonValue.fromStr(ckbAbcdeReadText(root.join("generation-evidence.json").toString())).asObject()
+            let freeze = JsonValue.fromStr(ckbAbcdeReadText(root.join("answer-freeze.json").toString())).asObject()
+            if (source != bound.solutionCj.toArray() ||
+                ckbAbcdeStrictJsonString(generation, "answerHash") != bound.answerHash ||
+                ckbAbcdeStrictJsonString(freeze, "answerHash") != bound.answerHash ||
+                ckbAbcdeStrictJsonInt(generation, "completionCount", 0) != 1 ||
+                ckbAbcdeStrictJsonInt(generation, "toolCallCount", -1) != 0 ||
+                ckbAbcdeStrictJsonInt(generation, "executionFeedbackCount", -1) != 0) {
+                result.diagnostic = "generation_recovery_frozen_answer_mismatch"; return result
+            }
+        } else {
+            if (exists(root.join("frozen-completion")) || exists(root.join("generation-evidence.json")) ||
+                exists(root.join("answer-freeze.json"))) { return result }
+            result.needsFreeze = true
+        }
+        result.ok = true; result.diagnostic = "ok"; result.completion = bound
+        result
+    } catch (_: Exception) { result }
+}
+
+// P8 has already checked the original candidate/P6 identity. Recover only an exact
+// operator-pinned generation tree, then use the ordinary sealed evaluation path.
+func ckbAbcdeRecoverCompletedGenerationFromP8(args: Array<String>, runRoot: String,
+    expectedInputHash: String): (Int64, String) {
+    let options = parseCkbAbcdeRunnerOptions(args)
+    if (options.runMode != "certification" || !options.generateOnly || options.evaluateFrozen ||
+        options.generationProtocol != "completion-only-v1" || options.caseStart != 0 ||
+        options.caseEnd != 163 || options.groups.size != 1 || options.groups[0] != CkbAbcdeGroups.D ||
+        runRoot != Path(options.runsRoot).join(options.runId).toString() ||
+        !ckbAbcdeStrictSha256(expectedInputHash) ||
+        exists(Path(runRoot).join(CKB_ABCDE_GENERATION_SEAL_FILE))) { return (1, "") }
+    try {
+        let snapshot = ckbAbcdeGenerationSealBody(runRoot)
+        if (snapshot == "" || benchmarkGapSha256(snapshot) != expectedInputHash ||
+            ckbAbcdeFreezeS4RunAssets(options, runRoot, true) != "ok" ||
+            ckbAbcdeReadText("${runRoot}/run-manifest.json").trimAscii() !=
+                ckbAbcdeReadText(options.certificationRunManifestPath).trimAscii()) { return (1, "") }
+        let plans = ArrayList<CkbAbcdeGenerationRecoveryCase>()
+        for (index in 0..164) {
+            let groupRoot = "${runRoot}/cases/${ckbAbcdeCaseId(index)}/${CkbAbcdeGroups.D}"
+            let plan = ckbAbcdeReadRecoverableGenerationCase(groupRoot)
+            if (!plan.ok) { return (1, "") }
+            plans.add(plan)
+        }
+        // Nothing has been written yet. Reject any change during validation.
+        if (ckbAbcdeGenerationSealBody(runRoot) != snapshot) { return (1, "") }
+        let normalized = ArrayList<String>()
+        for (index in 0..164) {
+            let plan = plans[index]
+            if (!plan.needsFreeze) { continue }
+            let caseId = ckbAbcdeCaseId(index)
+            let groupRoot = "${runRoot}/cases/${caseId}/${CkbAbcdeGroups.D}"
+            let originalFailure = Path(groupRoot).join("completion-failure.json")
+            if (exists(originalFailure)) {
+                rename(originalFailure.toString(), to: Path(groupRoot).join(
+                    "strict-generation-failure.original.json").toString(), overwrite: false)
+            }
+            if (ckbAbcdeFreezeCompletion("${groupRoot}/frozen-completion", plan.completion) != "ok") { return (1, "") }
+            let evidence = "{\"answerHash\":\"${plan.completion.answerHash}\",\"completionCount\":1,\"toolCallCount\":0,\"executionFeedbackCount\":0,\"interrupted\":false,\"generatedTokenCount\":1,\"checkpointRecovered\":false}"
+            ckbAbcdeWriteText("${groupRoot}/generation-evidence.json", evidence + "\n")
+            ckbAbcdeWriteText("${groupRoot}/answer-freeze.json",
+                "{\"answerHash\":\"${plan.completion.answerHash}\",\"sequence\":2}\n")
+            normalized.add("\"${caseId}\"")
+        }
+        var cases = ""
+        for (index in 0..normalized.size) {
+            if (index > 0) { cases += "," }; cases += normalized[index]
+        }
+        ckbAbcdeWriteText("${runRoot}/generation-format-recovery.json",
+            "{\"schemaVersion\":\"ckb-generation-format-recovery-v1\",\"originalGenerationTreeHash\":\"${expectedInputHash}\",\"caseCount\":164,\"modelCalls\":0,\"postProcessing\":\"outer-json-fence-v1\",\"newlyFrozenCases\":[${cases}]}\n")
+        let manifest = JsonValue.fromStr(ckbAbcdeReadText("${runRoot}/run-manifest.json")).asObject()
+        if (!ckbAbcdeWriteRunnerProvenance(options, runRoot,
+            ckbAbcdeStrictJsonString(manifest, "certificationBinaryHash"),
+            ckbAbcdeStrictJsonString(manifest, "certificationHttpLaunchSpecHash"),
+            ckbAbcdeStrictJsonString(manifest, "certificationHttpCommandHash"))) { return (1, "") }
+        let seal = ckbAbcdeCreateGenerationSeal(runRoot)
+        if (!ckbAbcdeGenerationSealHash(seal)) { return (1, "") }
+        (0, seal)
+    } catch (_: Exception) { (1, "") }
 }
 
 func runCangjieEvalAbcdeFromP8(args: Array<String>, runRoot: String,

@@ -383,6 +383,7 @@ public class CkbReproVerifyOptions {
     public var p8ReferencePath: String = ""
     public var runCandidateCommit: String = ""
     public var resumeGenerationSeal: String = ""
+    public var recoverGenerationInputHash: String = ""
     public var evaluationRepositoryRoot: String = ""
     public var finalizeCheckpointRoot: String = ""
     public var completedEvaluatorBinary: String = ""
@@ -737,12 +738,15 @@ public interface CkbReproDocumentationOperation {
 
 public class CkbInProcessReproRunnerInvoker <: CkbReproRunnerInvoker {
     public var recoveryDiagnostic: String = ""
+    private let recoverGenerationInputHash: String
     private let evaluatorBinaryHash: String
     private let evaluatorTreeHash: String
     private let finalizeCheckpointRoot: String
     private let completedEvaluatorBinary: String
     public init(evaluatorBinaryHash!: String = "", evaluatorTreeHash!: String = "",
+        recoverGenerationInputHash!: String = "",
         finalizeCheckpointRoot!: String = "", completedEvaluatorBinary!: String = "") {
+        this.recoverGenerationInputHash = recoverGenerationInputHash
         this.evaluatorBinaryHash = evaluatorBinaryHash
         this.evaluatorTreeHash = evaluatorTreeHash
         this.finalizeCheckpointRoot = finalizeCheckpointRoot
@@ -752,6 +756,9 @@ public class CkbInProcessReproRunnerInvoker <: CkbReproRunnerInvoker {
         (Int64, String) {
         if (this.finalizeCheckpointRoot != "" || this.completedEvaluatorBinary != "") {
             return (1, "")
+        }
+        if (this.recoverGenerationInputHash != "") {
+            return ckbAbcdeRecoverCompletedGenerationFromP8(args, runRoot, this.recoverGenerationInputHash)
         }
         runCangjieEvalAbcdeFromP8(args, runRoot, "")
     }
@@ -2143,6 +2150,7 @@ public func parseCkbReproVerifyOptions(args: Array<String>):
             case "--run-candidate-commit" =>
                 out.options.runCandidateCommit = value
             case "--resume-generation-seal" => out.options.resumeGenerationSeal = value
+            case "--recover-generation-input-hash" => out.options.recoverGenerationInputHash = value
             case "--evaluation-repository-root" => out.options.evaluationRepositoryRoot = value
             case "--finalize-checkpoint-root" => out.options.finalizeCheckpointRoot = value
             case "--completed-evaluator-binary" => out.options.completedEvaluatorBinary = value
@@ -2867,11 +2875,17 @@ private func p8ValidateOptions(options: CkbReproVerifyOptions):
         options.mode != "release-verify") {
         return p8Failure("verify_mode_invalid")
     }
+    if (options.recoverGenerationInputHash != "" &&
+        (options.mode != "run-certify" || !p8HashValid(options.recoverGenerationInputHash) ||
+         options.resumeGenerationSeal != "" || options.finalizeCheckpointRoot != "" ||
+         options.completedEvaluatorBinary != "")) {
+        return p8Failure("generation_recovery_options_invalid")
+    }
     if (options.resumeGenerationSeal != "" &&
         (options.mode != "run-certify" || !p8HashValid(options.resumeGenerationSeal))) {
         return p8Failure("resume_generation_seal_invalid")
     }
-    if ((options.resumeGenerationSeal == "") != (options.evaluationRepositoryRoot == "") ||
+    if (((options.resumeGenerationSeal == "" && options.recoverGenerationInputHash == "") != (options.evaluationRepositoryRoot == "")) ||
         (options.evaluationRepositoryRoot != "" && !p8AbsoluteRoot(options.evaluationRepositoryRoot))) {
         return p8Failure("resume_evaluator_identity_required")
     }

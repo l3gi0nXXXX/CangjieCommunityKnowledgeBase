@@ -27,7 +27,7 @@ func executeCkbReproP8AProductionAssembly(args: Array<String>, heap: String,
     var evaluatorTreeHash = ""
     var finalizeCheckpointRoot = ""
     var completedEvaluatorBinary = ""
-    if (args.contains("--resume-generation-seal")) {
+    if (args.contains("--resume-generation-seal") || args.contains("--recover-generation-input-hash")) {
         let parsed = parseCkbReproVerifyOptions(args)
         if (!parsed.ok) { return ckbP8AMainFailure(parsed.diagnostic, json) }
         finalizeCheckpointRoot = parsed.options.finalizeCheckpointRoot
@@ -59,7 +59,8 @@ func executeCkbReproP8AProductionAssembly(args: Array<String>, heap: String,
     }
     let invoker = CkbInProcessReproRunnerInvoker(evaluatorBinaryHash: evaluatorBinaryHash,
         evaluatorTreeHash: evaluatorTreeHash, finalizeCheckpointRoot: finalizeCheckpointRoot,
-        completedEvaluatorBinary: completedEvaluatorBinary)
+        completedEvaluatorBinary: completedEvaluatorBinary,
+        recoverGenerationInputHash: parseCkbReproVerifyOptions(args).options.recoverGenerationInputHash)
     let executor = newCkbP8AProductionExecutor(assembly.restore,
         assembly.rebuild, executionReference[1], assembly.environment,
         assembly.runnerInputs, assembly.preflight,
