@@ -180,7 +180,12 @@ public func ckbS4PublicScopeProtocolV1(): String {
     "Pre-submit audit contract: public-scope-v1.\n"
 }
 
-private func renderCkbS4PublicScopePrompt(assets: CkbS4FrozenContextAssets): String {
+public func ckbS4PublicTaskLastProtocolV1(): String {
+    "Pre-submit audit contract: public-task-last-v1.\n"
+}
+
+private func renderCkbS4PublicScopePrompt(assets: CkbS4FrozenContextAssets,
+    publicTaskLast!: Bool = false): String {
     if (ckbS4FrozenAssetsDiagnostic(assets) != "ok") { return "" }
     // The framework checklist must not reactivate superseded, task-specific rules.
     let checklist = "The public task and its supplied scaffold define correctness. " +
@@ -198,15 +203,20 @@ private func renderCkbS4PublicScopePrompt(assets: CkbS4FrozenContextAssets): Str
         "Encode source line breaks inside the JSON string as \\n. " +
         "The decoded solution_cj must begin with package as a complete source, or directly with the required public func declaration as a scaffold completion. " +
         "Do not call tools or execute commands. Submit exactly one completion.\n"
+    let task = "\n\n## Public task\n\n" + assets.publicTask
     "## Generation protocol\n\n" + assets.protocol +
-        "\n\n## Public task\n\n" + assets.publicTask +
+        (if (publicTaskLast) { "" } else { task }) +
         "\n\n## Student rules\n\n" + assets.rules +
         "\n\n## Student skill\n\n" + assets.skill +
         "\n\n## Frozen knowledge\n\n" + assets.knowledge +
+        (if (publicTaskLast) { task } else { "" }) +
         "\n\n## Pre-submit checklist\n\n" + checklist
 }
 
 public func renderCkbS4CompletionPrompt(assets: CkbS4FrozenContextAssets): String {
+    if (assets.protocol.endsWith(ckbS4PublicTaskLastProtocolV1())) {
+        return renderCkbS4PublicScopePrompt(assets, publicTaskLast: true)
+    }
     if (assets.protocol.endsWith(ckbS4PublicScopeProtocolV1())) {
         return renderCkbS4PublicScopePrompt(assets)
     }
