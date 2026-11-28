@@ -60,7 +60,8 @@ func executeCkbReproP8AProductionAssembly(args: Array<String>, heap: String,
     let invoker = CkbInProcessReproRunnerInvoker(evaluatorBinaryHash: evaluatorBinaryHash,
         evaluatorTreeHash: evaluatorTreeHash, finalizeCheckpointRoot: finalizeCheckpointRoot,
         completedEvaluatorBinary: completedEvaluatorBinary,
-        recoverGenerationInputHash: parseCkbReproVerifyOptions(args).options.recoverGenerationInputHash)
+        recoverGenerationInputHash: parseCkbReproVerifyOptions(args).options.recoverGenerationInputHash,
+        resumeEmptyTransport: parseCkbReproVerifyOptions(args).options.resumeEmptyTransport)
     let executor = newCkbP8AProductionExecutor(assembly.restore,
         assembly.rebuild, executionReference[1], assembly.environment,
         assembly.runnerInputs, assembly.preflight,

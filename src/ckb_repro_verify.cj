@@ -384,6 +384,7 @@ public class CkbReproVerifyOptions {
     public var runCandidateCommit: String = ""
     public var resumeGenerationSeal: String = ""
     public var recoverGenerationInputHash: String = ""
+    public var resumeEmptyTransport: Bool = false
     public var evaluationRepositoryRoot: String = ""
     public var finalizeCheckpointRoot: String = ""
     public var completedEvaluatorBinary: String = ""
@@ -739,14 +740,16 @@ public interface CkbReproDocumentationOperation {
 public class CkbInProcessReproRunnerInvoker <: CkbReproRunnerInvoker {
     public var recoveryDiagnostic: String = ""
     private let recoverGenerationInputHash: String
+    private let resumeEmptyTransport: Bool
     private let evaluatorBinaryHash: String
     private let evaluatorTreeHash: String
     private let finalizeCheckpointRoot: String
     private let completedEvaluatorBinary: String
     public init(evaluatorBinaryHash!: String = "", evaluatorTreeHash!: String = "",
-        recoverGenerationInputHash!: String = "",
+        recoverGenerationInputHash!: String = "", resumeEmptyTransport!: Bool = false,
         finalizeCheckpointRoot!: String = "", completedEvaluatorBinary!: String = "") {
         this.recoverGenerationInputHash = recoverGenerationInputHash
+        this.resumeEmptyTransport = resumeEmptyTransport
         this.evaluatorBinaryHash = evaluatorBinaryHash
         this.evaluatorTreeHash = evaluatorTreeHash
         this.finalizeCheckpointRoot = finalizeCheckpointRoot
@@ -758,7 +761,7 @@ public class CkbInProcessReproRunnerInvoker <: CkbReproRunnerInvoker {
             return (1, "")
         }
         if (this.recoverGenerationInputHash != "") {
-            let recovered = ckbAbcdeRecoverCompletedGenerationFromP8(args, runRoot, this.recoverGenerationInputHash)
+            let recovered = ckbAbcdeRecoverCompletedGenerationFromP8(args, runRoot, this.recoverGenerationInputHash, resumeEmptyTransport: this.resumeEmptyTransport)
             if (recovered[0] != 0) {
                 this.recoveryDiagnostic = recovered[1]
                 return (1, "")
@@ -2156,6 +2159,9 @@ public func parseCkbReproVerifyOptions(args: Array<String>):
                 out.options.runCandidateCommit = value
             case "--resume-generation-seal" => out.options.resumeGenerationSeal = value
             case "--recover-generation-input-hash" => out.options.recoverGenerationInputHash = value
+            case "--resume-empty-transport" =>
+                if (value != "true" && value != "false") { out.diagnostic = "empty_transport_resume_option_invalid"; return out }
+                out.options.resumeEmptyTransport = value == "true"
             case "--evaluation-repository-root" => out.options.evaluationRepositoryRoot = value
             case "--finalize-checkpoint-root" => out.options.finalizeCheckpointRoot = value
             case "--completed-evaluator-binary" => out.options.completedEvaluatorBinary = value
@@ -2879,6 +2885,9 @@ private func p8ValidateOptions(options: CkbReproVerifyOptions):
     if (options.mode != "run-certify" &&
         options.mode != "release-verify") {
         return p8Failure("verify_mode_invalid")
+    }
+    if (options.resumeEmptyTransport && options.recoverGenerationInputHash == "") {
+        return p8Failure("empty_transport_resume_requires_generation_recovery")
     }
     if (options.recoverGenerationInputHash != "" &&
         (options.mode != "run-certify" || !p8HashValid(options.recoverGenerationInputHash) ||

@@ -1477,7 +1477,8 @@ public func ckbAbcdeReadRecoverableGenerationCase(groupRoot: String): CkbAbcdeGe
         result.transcriptHash = ckbAbcdeBytesHash(transcript)
         let selected = JsonValue.fromStr(ckbAbcdeReadText(root.join("attempt-evidence.json").toString())).asObject()
         if (ckbAbcdeStrictJsonInt(selected, "sampleAttemptCount", 0) != 1 ||
-            ckbAbcdeStrictJsonInt(selected, "selectedBusinessSample", 0) != 1 ||
+            ckbAbcdeStrictJsonInt(selected, "selectedBusinessSample", 0) !=
+                ckbAbcdeStrictJsonInt(selected, "selectedTransportAttempt", -1) ||
             ckbAbcdeStrictJsonInt(selected, "unresolvedTransport", -1) != 0) { return result }
         var businessSamples: Int64 = 0
         for (line in ckbAbcdeReadText(root.join("claude-attempts.jsonl").toString()).split("\n")) {
@@ -1524,10 +1525,103 @@ public func ckbAbcdeReadRecoverableGenerationCase(groupRoot: String): CkbAbcdeGe
     } catch (_: Exception) { result }
 }
 
+// Only the previously missed typed connection failure is eligible. This is not a
+// general retry of unsuccessful answers, and it never resets the frozen budget.
+public func ckbAbcdeEmptyTransportResumeDiagnostic(options: CkbAbcdeRunnerOptions,
+    groupRoot: String, caseSrc: String): String {
+    try {
+        let root = Path(groupRoot)
+        for (name in ["frozen-completion", "generation-evidence.json", "answer-freeze.json",
+            "empty-transport-resume.json", "claude-attempts.original.jsonl"]) {
+            if (exists(root.join(name))) { return "empty_transport_resume_already_sampled_or_started" }
+        }
+        let summary = JsonValue.fromStr(ckbAbcdeReadText("${groupRoot}/attempt-evidence.json")).asObject()
+        for (pair in [("transportAttemptCount", 1), ("sampleAttemptCount", 0),
+            ("selectedBusinessSample", 0), ("selectedTransportAttempt", 0), ("unresolvedTransport", 1)]) {
+            if (ckbAbcdeStrictJsonInt(summary, pair[0], -1) != pair[1]) { return "empty_transport_resume_sample_state_invalid" }
+        }
+        let policy = JsonValue.fromStr(ckbAbcdeReadText("${groupRoot}/runtime-policy.json")).asObject()
+        if (options.transportRetries < 1 ||
+            ckbAbcdeStrictJsonInt(policy, "transportRetries", -1) != options.transportRetries ||
+            ckbAbcdeStrictJsonInt(policy, "modelTimeoutSeconds", -1) != options.modelTimeoutSeconds ||
+            ckbAbcdeStrictJsonString(policy, "model") != options.expectedModelVersion ||
+            ckbAbcdeStrictJsonInt(policy, "sampleAttempts", -1) != 1 ||
+            ckbAbcdeStrictJsonInt(policy, "agentAttempts", -1) != 1 ||
+            ckbAbcdeStrictJsonInt(policy, "providerRetries", -1) != 0 ||
+            ckbAbcdeStrictJsonInt(policy, "sdkRetries", -1) != 0 ||
+            ckbAbcdeStrictJsonBool(policy, "fallbackEnabled")) { return "empty_transport_resume_policy_mismatch" }
+        let attempts = ckbAbcdeReadText("${groupRoot}/claude-attempts.jsonl")
+        let restores = ckbAbcdeReadText("${groupRoot}/workspace-restores.jsonl")
+        if (ckbAbcdeAttemptLineageDiagnostic(attempts, restores, 1, 0) != "ok" ||
+            ckbAbcdeStrictJsonString(summary, "attemptLineageHash") != ckbAbcdeAttemptLineageHash(attempts, restores) ||
+            ckbAbcdeStrictJsonString(summary, "workspaceRestoreEvidenceHash") != benchmarkGapSha256(restores)) {
+            return "empty_transport_resume_original_lineage_invalid"
+        }
+        let row = JsonValue.fromStr(attempts.trimAscii()).asObject()
+        if (ckbAbcdeStrictJsonString(row, "classification") != "terminal_failure" ||
+            !attempts.contains("\"classification\":\"terminal_failure\"")) { return "empty_transport_resume_original_classification_invalid" }
+        let transcript = ckbAbcdeReadBoundedText("${groupRoot}/claude-transcript.attempt-1.jsonl",
+            CKB_ABCDE_MAX_MODEL_TRANSCRIPT_BYTES, "transcript_too_large")
+        let stderr = ckbAbcdeReadBoundedText("${groupRoot}/claude.attempt-1.stderr.log", 65536, "diagnostic_too_large")
+        if (!transcript.ok || !stderr.ok) { return "empty_transport_resume_artifact_invalid" }
+        let assessment = ckbAbcdeAssessSample(transcript.text, options.expectedModelVersion)
+        if (!assessment.providerConnectionInterruptedObserved || assessment.toolEventCount != 0 ||
+            assessment.completeResult || assessment.sampleAttempt != 0 ||
+            ckbAbcdeTransportClassification(ckbAbcdeStrictJsonInt(row, "exitCode", 0), assessment, stderr.text) != "connection_interrupted") {
+            return "empty_transport_resume_not_connection_failure"
+        }
+        let corrected = attempts.replace("\"classification\":\"terminal_failure\"",
+            "\"classification\":\"connection_interrupted\"")
+        if (ckbAbcdeAttemptArtifactRecomputeDiagnostic(groupRoot, corrected) != "ok") { return "empty_transport_resume_recompute_mismatch" }
+        let home = "${groupRoot}/runtime-home/attempt-1"
+        for (pair in [("sessionIdHash", benchmarkGapSha256(ckbAbcdeReadText("${groupRoot}/session-id.attempt-1.txt"))),
+            ("runtimeHomeId", benchmarkGapSha256(canonicalize(Path(home)).toString())),
+            ("sandboxProbeHash", benchmarkGapSha256(ckbAbcdeReadText("${groupRoot}/sandbox-probe.attempt-1.json"))),
+            ("transcriptHash", benchmarkGapSha256(transcript.text)),
+            ("stderrHash", benchmarkGapSha256(stderr.text)),
+            ("diagnosticHash", benchmarkGapSha256(ckbAbcdeReadText("${groupRoot}/model-transport-diagnostic.attempt-1.json")))]) {
+            if (ckbAbcdeStrictJsonString(row, pair[0]) != pair[1]) { return "empty_transport_resume_artifact_hash_mismatch" }
+        }
+        if (File.readFrom(root.join("claude-transcript.jsonl")) != transcript.text.toArray() ||
+            File.readFrom(root.join("authoritative-workspace/src/solution.cj")) !=
+                File.readFrom(Path(caseSrc).join("starter/src/solution.cj"))) { return "empty_transport_resume_authority_mismatch" }
+        let context = ckbAbcdeLoadFrozenS4CaseContext(groupRoot,
+            options.studentContextCompositeHash, options.combinationAuditHash)
+        if (!context.ok || ckbAbcdeReadText("${groupRoot}/prompt.final.md") !=
+            ckbAbcdeRenderCompletionPrompt(context.assets)) { return "empty_transport_resume_prompt_mismatch" }
+        "ok"
+    } catch (_: Exception) { "empty_transport_resume_evidence_invalid" }
+}
+
+public func ckbAbcdeResumeEmptyTransport(options: CkbAbcdeRunnerOptions,
+    groupRoot: String, caseSrc: String,
+    executor!: CkbAbcdeCertificationProviderExecutor = CkbAbcdeCertificationProviderExecutor()): String {
+    let eligible = ckbAbcdeEmptyTransportResumeDiagnostic(options, groupRoot, caseSrc)
+    if (eligible != "ok") { return eligible }
+    let identity = executor.resumePreflight(options, groupRoot)
+    if (identity != "ok") { return identity }
+    try {
+        let attempts = ckbAbcdeReadText("${groupRoot}/claude-attempts.jsonl")
+        let corrected = attempts.replace("\"classification\":\"terminal_failure\"",
+            "\"classification\":\"connection_interrupted\"")
+        ckbAbcdeWriteText("${groupRoot}/claude-attempts.original.jsonl", attempts)
+        ckbAbcdeWriteText("${groupRoot}/empty-transport-resume.json",
+            "{\"schemaVersion\":\"ckb-empty-transport-resume-v1\",\"originalAttemptsHash\":\"${benchmarkGapSha256(attempts)}\",\"correctedAttemptsHash\":\"${benchmarkGapSha256(corrected)}\",\"reason\":\"typed_provider_connection_interrupted\",\"startTransportAttempt\":2,\"transportRetryCap\":${options.transportRetries},\"originalBusinessSamples\":0}\n")
+        ckbAbcdeWriteText("${groupRoot}/claude-attempts.jsonl", corrected)
+        let result = executor.resume(options, CkbAbcdeGroups.D, groupRoot,
+            "${groupRoot}/workspace", "${groupRoot}/runtime-home", caseSrc, 2)
+        ckbAbcdeWriteText("${groupRoot}/attempt-evidence.json", ckbAbcdeAttemptSummaryJson(groupRoot) + "\n")
+        if (result.exitCode != 0 || ckbAbcdeSampleAttemptCount(groupRoot) != 1) {
+            return "empty_transport_resume_no_eligible_sample"
+        }
+        "ok"
+    } catch (_: Exception) { "empty_transport_resume_io_failure" }
+}
+
 // P8 has already checked the original candidate/P6 identity. Recover only an exact
 // operator-pinned generation tree, then use the ordinary sealed evaluation path.
 func ckbAbcdeRecoverCompletedGenerationFromP8(args: Array<String>, runRoot: String,
-    expectedInputHash: String): (Int64, String) {
+    expectedInputHash: String, resumeEmptyTransport!: Bool = false): (Int64, String) {
     let options = parseCkbAbcdeRunnerOptions(args)
     if (options.runMode != "certification" || !options.generateOnly || options.evaluateFrozen ||
         options.caseStart != 0 ||
@@ -1555,14 +1649,34 @@ func ckbAbcdeRecoverCompletedGenerationFromP8(args: Array<String>, runRoot: Stri
             return (1, "generation_recovery_manifest_mismatch")
         }
         let plans = ArrayList<CkbAbcdeGenerationRecoveryCase>()
+        var emptyIndex: Int64 = -1
         for (index in 0..164) {
             let groupRoot = "${runRoot}/cases/${ckbAbcdeCaseId(index)}/${CkbAbcdeGroups.D}"
             let plan = ckbAbcdeReadRecoverableGenerationCase(groupRoot)
-            if (!plan.ok) { return (1, "generation_recovery_case_invalid:" + ckbAbcdeCaseId(index) + ":" + plan.diagnostic) }
+            if (!plan.ok) {
+                if (!resumeEmptyTransport || emptyIndex >= 0) {
+                    return (1, "generation_recovery_case_invalid:" + ckbAbcdeCaseId(index) + ":" + plan.diagnostic)
+                }
+                let eligible = ckbAbcdeEmptyTransportResumeDiagnostic(options, groupRoot,
+                    "${options.datasetRoot}/${ckbAbcdeCaseId(index)}")
+                if (eligible != "ok") { return (1, eligible) }
+                emptyIndex = index
+            }
             plans.add(plan)
         }
         // Nothing has been written yet. Reject any change during validation.
         if (ckbAbcdeGenerationSealBody(runRoot) != snapshot) { return (1, "generation_recovery_input_drift") }
+        var resumedModelCalls: Int64 = 0
+        if (emptyIndex >= 0) {
+            let groupRoot = "${runRoot}/cases/${ckbAbcdeCaseId(emptyIndex)}/${CkbAbcdeGroups.D}"
+            let resumed = ckbAbcdeResumeEmptyTransport(options, groupRoot,
+                "${options.datasetRoot}/${ckbAbcdeCaseId(emptyIndex)}")
+            if (resumed != "ok") { return (1, resumed) }
+            resumedModelCalls = ckbAbcdeClaudeAttemptCount(groupRoot) - 1
+            let plan = ckbAbcdeReadRecoverableGenerationCase(groupRoot)
+            if (!plan.ok) { return (1, "generation_recovery_resumed_completion_invalid") }
+            plans[emptyIndex] = plan
+        }
         let normalized = ArrayList<String>()
         for (index in 0..164) {
             let plan = plans[index]
@@ -1586,7 +1700,7 @@ func ckbAbcdeRecoverCompletedGenerationFromP8(args: Array<String>, runRoot: Stri
             if (index > 0) { cases += "," }; cases += normalized[index]
         }
         ckbAbcdeWriteText("${runRoot}/generation-format-recovery.json",
-            "{\"schemaVersion\":\"ckb-generation-format-recovery-v1\",\"originalGenerationTreeHash\":\"${expectedInputHash}\",\"caseCount\":164,\"modelCalls\":0,\"postProcessing\":\"outer-json-fence-v1\",\"newlyFrozenCases\":[${cases}]}\n")
+            "{\"schemaVersion\":\"ckb-generation-format-recovery-v1\",\"originalGenerationTreeHash\":\"${expectedInputHash}\",\"caseCount\":164,\"modelCalls\":${resumedModelCalls},\"emptyTransportResumed\":${emptyIndex >= 0},\"postProcessing\":\"outer-json-fence-v1\",\"newlyFrozenCases\":[${cases}]}\n")
         let manifest = JsonValue.fromStr(ckbAbcdeReadText("${runRoot}/run-manifest.json")).asObject()
         if (!ckbAbcdeWriteRunnerProvenance(options, runRoot,
             ckbAbcdeStrictJsonString(manifest, "certificationBinaryHash"),
@@ -3251,6 +3365,16 @@ public func ckbAbcdeProviderPromptGate(options: CkbAbcdeRunnerOptions, prompt: S
 
 
 public open class CkbAbcdeCertificationProviderExecutor {
+    public open func resumePreflight(options: CkbAbcdeRunnerOptions, groupRoot: String): String {
+        let identity = ckbAbcdeProviderIdentityBeforeCallDiagnostic(options)
+        if (identity != "ok") { return identity }
+        ckbAbcdeProviderPromptGate(options, ckbAbcdeReadText("${groupRoot}/prompt.final.md"))
+    }
+    public open func resume(options: CkbAbcdeRunnerOptions, group: String, groupRoot: String,
+        workspace: String, runtimeHome: String, caseSrc: String, startAttempt: Int64): CkbAbcdeCommandResult {
+        ckbAbcdeRunClaudeCertificationUnchecked(options, group, groupRoot, workspace, runtimeHome,
+            caseSrc, startAttempt: startAttempt)
+    }
     public open func execute(options: CkbAbcdeRunnerOptions, group: String, groupRoot: String, workspace: String,
         runtimeHome: String, caseSrc: String): CkbAbcdeCommandResult {
         ckbAbcdeRunClaudeCertificationUnchecked(options, group, groupRoot, workspace, runtimeHome, caseSrc)
@@ -3280,16 +3404,20 @@ public func ckbAbcdeProviderIdentityBeforeCallDiagnostic(options:CkbAbcdeRunnerO
 }
 
 
-private func ckbAbcdeRunClaudeCertificationUnchecked(options:CkbAbcdeRunnerOptions,group:String,groupRoot:String,workspace:String,runtimeHome:String,caseSrc:String):CkbAbcdeCommandResult{
+private func ckbAbcdeRunClaudeCertificationUnchecked(options:CkbAbcdeRunnerOptions,group:String,groupRoot:String,workspace:String,runtimeHome:String,caseSrc:String,startAttempt!:Int64=1):CkbAbcdeCommandResult{
+    if(startAttempt<1||startAttempt>options.transportRetries+1){let blocked=CkbAbcdeCommandResult();blocked.exitCode=126;blocked.stderr="transport_resume_budget_invalid";return blocked}
     let claude=ckbAbcdeResolveClaudeExecutable(options.claudeBin)
     if(!claude.valid){let blocked=CkbAbcdeCommandResult();blocked.exitCode=126;blocked.stderr=claude.diagnostic;return blocked}
     let dependencyDiagnostic=ckbAbcdeSandboxDependencyDiagnostic(ckbAbcdeOpenSslCanonicalPairReady(),ckbAbcdeCurrentMagicStdxPath()!="")
     if(dependencyDiagnostic!="ok"){let blocked=CkbAbcdeCommandResult();blocked.exitCode=126;blocked.stderr=dependencyDiagnostic;return blocked}
-    let authority="${groupRoot}/authoritative-workspace";let copied=ckbAbcdeRunShell("rm -rf ${ckbAbcdeShellQuote(authority)} && cp -R ${ckbAbcdeShellQuote(workspace)} ${ckbAbcdeShellQuote(authority)}","");if(copied.exitCode!=0){let blocked=CkbAbcdeCommandResult();blocked.exitCode=126;blocked.stderr="authoritative_workspace_snapshot_failed";return blocked}
+    let authority="${groupRoot}/authoritative-workspace"
+    if(startAttempt==1){
+    let copied=ckbAbcdeRunShell("rm -rf ${ckbAbcdeShellQuote(authority)} && cp -R ${ckbAbcdeShellQuote(workspace)} ${ckbAbcdeShellQuote(authority)}","");if(copied.exitCode!=0){let blocked=CkbAbcdeCommandResult();blocked.exitCode=126;blocked.stderr="authoritative_workspace_snapshot_failed";return blocked}
     ckbAbcdeWriteText("${groupRoot}/runtime-policy.json","{\"model\":\"${ckbAbcdeJsonEscape(options.expectedModelVersion)}\",\"modelTimeoutSeconds\":${options.modelTimeoutSeconds},\"sampleAttempts\":1,\"internalTurns\":\"audited_not_gated\",\"agentAttempts\":1,\"transportRetries\":${options.transportRetries},\"providerRetries\":0,\"sdkRetries\":0,\"fallbackEnabled\":false}\n")
     ckbAbcdeInitializeWorkspaceRestoreEvidence(groupRoot)
+    }
     var last=CkbAbcdeCommandResult()
-    for(transportAttempt in 1..=(options.transportRetries+1)){
+    for(transportAttempt in startAttempt..=(options.transportRetries+1)){
         var restoreJson="";if(transportAttempt>1){restoreJson=ckbAbcdeRestoreWorkspaceForRetry(workspace,authority,transportAttempt);ckbAbcdeAppendText("${groupRoot}/workspace-restores.jsonl",restoreJson+"\n");if(!restoreJson.contains("\"restored\":true")){let blocked=CkbAbcdeCommandResult();blocked.exitCode=125;blocked.stderr="workspace_restore_failed";return blocked}}
         let attemptHome="${runtimeHome}/attempt-${transportAttempt}";let runtimeDiagnostic=ckbAbcdePrepareClaudeRuntimeHome(attemptHome);if(runtimeDiagnostic!="ok"){let blocked=CkbAbcdeCommandResult();blocked.exitCode=126;blocked.stderr=runtimeDiagnostic;return blocked}
         let cangjieHome=match(getVariable("CANGJIE_HOME")){case Some(value)=>value case None=>""};let archiverDiagnostic=ckbAbcdePrepareBundledArchiver(attemptHome,cangjieHome);if(archiverDiagnostic!="ok"){let blocked=CkbAbcdeCommandResult();blocked.exitCode=126;blocked.stderr=archiverDiagnostic;return blocked}
