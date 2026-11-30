@@ -184,6 +184,23 @@ public func ckbS4PublicTaskLastProtocolV1(): String {
     "Pre-submit audit contract: public-task-last-v1.\n"
 }
 
+public func ckbS4PublicContractCheckProtocolV1(): String {
+    "Pre-submit source check: public-contract-check-v1.\n"
+}
+
+public func ckbS4PublicContractCheckV1(): String {
+    "\n\n## Public-contract source check\n\n" +
+        "Before the single submission, review the actual source statically against only the public task and visible scaffold. Keep this review internal; do not emit a ledger or claim compiler execution. " +
+        "For each API result and collection access, check the declared receiver, result, element and key types through the consuming expression; a Rune result does not become a String key implicitly. " +
+        "Check every typed function's complete return paths: Cangjie for/while/do-while expressions have type Unit, including while(true); returns inside the loop do not change its expression type. Supply only a contract-valid result or an explicit permitted failure path, never an arbitrary numeric fallback. " +
+        "For integer state updates, first ask whether the intermediate is needed by a required output or invariant, then prove it is representable before executing it. A small Bool, parity, comparison or later division does not justify an overflowing product or sum. Avoid computing unused arithmetic state. " +
+        "For a condition over every item, validate the complete condition within each item before aggregating; one item's required witness cannot validate another item. " +
+        "If the public operation is cyclic or rotational, check the closing last-to-first relation as well as interior neighbours. " +
+        "If the public task defines a character ordinal, subtract its stated origin before applying index predicates. Implement the complete public character or separator class, rather than inferring it from one example. " +
+        "Apply each check only where the public contract requires it; do not invent input restrictions, algorithms or extra acceptance conditions. Preserve all effective Rules, Skills, public interfaces and output tags. " +
+        "Emit only one compact raw JSON object with solution_cj, no prose or Markdown; encode source line breaks as \\n. Do not call tools or execute commands. Submit exactly one completion.\n"
+}
+
 private func renderCkbS4PublicScopePrompt(assets: CkbS4FrozenContextAssets,
     publicTaskLast!: Bool = false): String {
     if (ckbS4FrozenAssetsDiagnostic(assets) != "ok") { return "" }
@@ -214,6 +231,10 @@ private func renderCkbS4PublicScopePrompt(assets: CkbS4FrozenContextAssets,
 }
 
 public func renderCkbS4CompletionPrompt(assets: CkbS4FrozenContextAssets): String {
+    if (assets.protocol.endsWith(ckbS4PublicContractCheckProtocolV1())) {
+        let prompt = renderCkbS4PublicScopePrompt(assets, publicTaskLast: true)
+        return if (prompt == "") { "" } else { prompt + ckbS4PublicContractCheckV1() }
+    }
     if (assets.protocol.endsWith(ckbS4PublicTaskLastProtocolV1())) {
         return renderCkbS4PublicScopePrompt(assets, publicTaskLast: true)
     }
