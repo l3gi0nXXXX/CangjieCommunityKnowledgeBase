@@ -661,8 +661,19 @@ private func ckbAbcdeNativeStructuredResult(events: ArrayList<JsonObject>): CkbA
     result
 }
 
-// Only remove one unambiguous outer JSON fence. The decoded program is unchanged.
+// Remove one unambiguous outer JSON carrier. The decoded program is unchanged.
 private func ckbAbcdeCompletionJsonPayload(payload: String): String {
+    let trimmed = payload.trimAscii()
+    let openingTag = "<solution_cj>"
+    let closingTag = "</solution_cj>"
+    if (trimmed.startsWith(openingTag) && trimmed.endsWith(closingTag)) {
+        let runes = trimmed.toRuneArray()
+        let body = StringBuilder()
+        for (index in openingTag.toRuneArray().size..runes.size - closingTag.toRuneArray().size) {
+            body.append(runes[index])
+        }
+        return body.toString()
+    }
     let lines = payload.trimAscii().split("\n")
     if (lines.size < 3) { return payload }
     let opening = lines[0].trimAscii()
@@ -1700,7 +1711,7 @@ func ckbAbcdeRecoverCompletedGenerationFromP8(args: Array<String>, runRoot: Stri
             if (index > 0) { cases += "," }; cases += normalized[index]
         }
         ckbAbcdeWriteText("${runRoot}/generation-format-recovery.json",
-            "{\"schemaVersion\":\"ckb-generation-format-recovery-v1\",\"originalGenerationTreeHash\":\"${expectedInputHash}\",\"caseCount\":164,\"modelCalls\":${resumedModelCalls},\"emptyTransportResumed\":${emptyIndex >= 0},\"postProcessing\":\"outer-json-fence-v1\",\"newlyFrozenCases\":[${cases}]}\n")
+            "{\"schemaVersion\":\"ckb-generation-format-recovery-v1\",\"originalGenerationTreeHash\":\"${expectedInputHash}\",\"caseCount\":164,\"modelCalls\":${resumedModelCalls},\"emptyTransportResumed\":${emptyIndex >= 0},\"postProcessing\":\"outer-json-envelope-v2\",\"newlyFrozenCases\":[${cases}]}\n")
         let manifest = JsonValue.fromStr(ckbAbcdeReadText("${runRoot}/run-manifest.json")).asObject()
         if (!ckbAbcdeWriteRunnerProvenance(options, runRoot,
             ckbAbcdeStrictJsonString(manifest, "certificationBinaryHash"),
