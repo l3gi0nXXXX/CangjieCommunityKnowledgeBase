@@ -462,6 +462,45 @@ private func ckbGenericKnowledgeAtomSpec(
             "let payload: Array<String> = values.toArray()"
         return Some(out)
     }
+    if (source.sourceId == "generated/rune-lowercase-result-type" &&
+        source.outputPath == "knowledge-atom/KC-02/rune-lowercase-result-type.json" &&
+        source.inputHashes[0] == benchmarkGapSha256(
+            "ckb-guidance-seed-v1|rune-lowercase-result-type")) {
+        out.atomId = "rune-lowercase-result-type"
+        out.knowledge = "For case-insensitive String character processing, iterate Unicode scalar " +
+            "values as Rune and import std.unicode.*. Rune.toLowerCase() returns Rune, " +
+            "including when the character does not change. Store normalized characters in " +
+            "HashSet<Rune> or use Rune keys in a map. HashSet<String> requires an explicit " +
+            "String value; lowering a Rune does not change its result type to String."
+        out.example = "let lower: Rune = r'Ä'.toLowerCase(); let seen = HashSet<Rune>(); " +
+            "seen.add(lower)"
+        return Some(out)
+    }
+    if (source.sourceId == "generated/string-relational-order" &&
+        source.outputPath == "knowledge-atom/KC-02/string-relational-order.json" &&
+        source.inputHashes[0] == benchmarkGapSha256(
+            "ckb-guidance-seed-v1|string-relational-order")) {
+        out.atomId = "string-relational-order"
+        out.knowledge = "String values support lexicographic ordering with the relational operators <, " +
+            ">, <= and >=. When sorting strings, use a String ordering predicate, or return " +
+            "an explicit Int64 comparator result for less, greater and equal values when " +
+            "that callback contract requires it. Cangjie1.0 String does not declare " +
+            "compareTo; do not transfer a JVM-style member name."
+        out.example = "if (a < b) { -1 } else if (a > b) { 1 } else { 0 }"
+        return Some(out)
+    }
+    if (source.sourceId == "generated/explicit-exception-no-predefined-panic" &&
+        source.outputPath == "knowledge-atom/KC-01/explicit-exception-no-predefined-panic.json" &&
+        source.inputHashes[0] == benchmarkGapSha256(
+            "ckb-guidance-seed-v1|explicit-exception-no-predefined-panic")) {
+        out.atomId = "explicit-exception-no-predefined-panic"
+        out.knowledge = "In the tested Cangjie1.0 environment, panic is not a predefined callable. When " +
+            "an error branch is required by the public contract, use a verified exception " +
+            "constructor and throw expression; do not invent panic as a fallback. A dead or " +
+            "exceptional branch is still type-checked."
+        out.example = "throw IllegalArgumentException(\"invalid argument\")"
+        return Some(out)
+    }
     None<CkbGenericKnowledgeAtomSpec>
 }
 
