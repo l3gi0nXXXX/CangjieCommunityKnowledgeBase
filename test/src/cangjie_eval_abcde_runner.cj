@@ -1,4 +1,4 @@
-public package cangjie_community_knowledge_base_test
+package cangjie_community_knowledge_base_test
 
 import std.collection.{ArrayList, HashMap, HashSet}
 import std.convert.Parsable
@@ -661,18 +661,28 @@ private func ckbAbcdeNativeStructuredResult(events: ArrayList<JsonObject>): CkbA
     result
 }
 
-// Remove one unambiguous outer JSON carrier. The decoded program is unchanged.
+// Decode one unambiguous text carrier without changing the submitted program.
 private func ckbAbcdeCompletionJsonPayload(payload: String): String {
     let trimmed = payload.trimAscii()
-    let openingTag = "<solution_cj>"
-    let closingTag = "</solution_cj>"
+    var openingTag = "<solution_cj>"
+    var closingTag = "</solution_cj>"
+    if (trimmed.startsWith("<function_calls>")) {
+        openingTag = "<function_calls>\n<invoke name=\"answer\">\n<parameter name=\"content\">"
+        closingTag = "</parameter>\n</invoke>\n</function_calls>"
+    }
     if (trimmed.startsWith(openingTag) && trimmed.endsWith(closingTag)) {
         let runes = trimmed.toRuneArray()
         let body = StringBuilder()
         for (index in openingTag.toRuneArray().size..runes.size - closingTag.toRuneArray().size) {
             body.append(runes[index])
         }
-        return body.toString()
+        let value = body.toString()
+        if (openingTag == "<solution_cj>" &&
+            (value.startsWith("package ") || value.startsWith("public func "))) {
+            if (value.contains(openingTag) || value.contains(closingTag)) { return payload }
+            return "{\"solution_cj\":\"" + ckbAbcdeJsonEscape(value) + "\"}"
+        }
+        return value
     }
     let lines = payload.trimAscii().split("\n")
     if (lines.size < 3) { return payload }
