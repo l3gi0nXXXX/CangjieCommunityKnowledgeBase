@@ -374,6 +374,10 @@ private func cangjieTaskAppendHits(pack: CangjieTaskKnowledgePack, records: Arra
                 if (!pack.notes.contains(atomNote)) { pack.notes.add(atomNote) }
                 cangjieTaskAppendMatchedEvidence(pack, doc, record)
             } else {
+                if (record.recordKind == CangjieTypedRecordKinds.SYMBOL_CARD &&
+                    doc.recordKind == CangjieServingRecordKinds.SYMBOL_CARD) {
+                    cangjieTaskAppendMatchedEvidence(pack, doc, record)
+                }
                 cangjieTaskAppendExamples(pack, record)
             }
             cangjieTaskAppendNegativeRules(pack, buildNegativeRuleRecords(cangjieTaskSingleRecordList(record)))
@@ -386,8 +390,12 @@ private func cangjieTaskAppendHits(pack: CangjieTaskKnowledgePack, records: Arra
 
 private func cangjieTaskAppendMatchedEvidence(pack: CangjieTaskKnowledgePack, doc: CangjieServingDocument, record: NormalizedRecord): Unit {
     for (existing in pack.matchedEvidence) { if (existing.sourceId == doc.sourceId) { return } }
-    let knowledge = cangjieTaskAtomField(record.chunk, "Knowledge:")
-    let example = cangjieTaskAtomField(record.chunk, "Example:")
+    // A selected declaration must carry its real signature even when no
+    // runnable example can be derived. Mention-derived cards remain examples.
+    let isAtom = record.recordKind == CangjieTypedRecordKinds.KNOWLEDGE_ATOM
+    let knowledge = if (isAtom) { cangjieTaskAtomField(record.chunk, "Knowledge:") }
+        else { utf8SafePrefix(redactSensitive(doc.text), 2048) }
+    let example = if (isAtom) { cangjieTaskAtomField(record.chunk, "Example:") } else { "" }
     let evidence = CangjieMatchedEvidence()
     evidence.sourceId = doc.sourceId
     evidence.title = utf8SafePrefix(redactSensitive(doc.title), 512)
