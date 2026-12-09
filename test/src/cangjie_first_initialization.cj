@@ -177,7 +177,9 @@ public func dedupeCkbFirstInitializationRecords(records: ArrayList<CangjieTypedR
     for (record in records) {
         var seen = false
         for (existing in out) {
-            if (existing.sourceId == record.sourceId && existing.recordKind == record.recordKind && existing.contentHash == record.contentHash) {
+            // Summary hashes may collide for distinct same-length declarations.
+            if (existing.sourceId == record.sourceId && existing.recordKind == record.recordKind &&
+                existing.contentHash == record.contentHash && existing.content == record.content) {
                 seen = true
                 break
             }
