@@ -1,6 +1,6 @@
 package cangjie_community_knowledge_base
 
-import std.collection.ArrayList
+import std.collection.{ArrayList, HashMap}
 import std.fs.{Directory, File, Path, exists}
 
 public class CangjieSourceSymbolLimits {
@@ -17,6 +17,13 @@ private class CangjieSourceSymbolReadResult {
 }
 
 public func scanCangjieSourceSymbolsRoot(root: String, sourceSet: String, resolution: CangjieVersionResolution): CangjieTypedRecordResult {
+    scanCangjieBoundSourceSymbols(root, sourceSet, resolution, None)
+}
+
+// A reproducible build can mount files from different revisions under one root.
+func scanCangjieBoundSourceSymbols(root: String, sourceSet: String,
+    resolution: CangjieVersionResolution,
+    bindings: ?HashMap<String, (CangjieVersionSource, String)>): CangjieTypedRecordResult {
     let result = CangjieTypedRecordResult()
     let cleanSet = cangjieSourceSymbolCleanSourceSet(sourceSet)
     if (cleanSet == "") {
@@ -40,11 +47,30 @@ public func scanCangjieSourceSymbolsRoot(root: String, sourceSet: String, resolu
             continue
         }
         sawReadableFile = true
-        let fileResult = extractCangjieSourceSymbolRecords(relative, read.text, cleanSet, resolution)
+        var fileResolution = resolution
+        var citationPath = relative
+        if (let Some(files) <- bindings) {
+            match (files.get(relative)) {
+                case None =>
+                    result.addDiagnostic("source_symbol_binding_missing")
+                    return result
+                case Some(binding) =>
+                    fileResolution = CangjieVersionResolution()
+                    fileResolution.ok = true
+                    fileResolution.targetVersion = resolution.targetVersion
+                    fileResolution.versionResolutionId = resolution.versionResolutionId
+                    fileResolution.sources.add(binding[0])
+                    citationPath = binding[1]
+            }
+        }
+        let fileResult = extractCangjieSourceSymbolRecords(relative, read.text, cleanSet, fileResolution)
         for (diagnostic in fileResult.diagnostics) {
             result.diagnostics.add("${relative}:${diagnostic}")
         }
         for (record in fileResult.records) {
+            if (citationPath != relative) {
+                record.citation = record.citation.replace(":${relative}#", ":${citationPath}#")
+            }
             result.records.add(record)
         }
     }
@@ -63,6 +89,58 @@ public func discoverCangjieSourceRelativePaths(root: String): ArrayList<String> 
     }
     cangjieDiscoverSourceRelativePaths(Path(root), "", paths)
     paths
+}
+
+// An annotation belongs to exactly one declaration, including non-public ones.
+private class SourceDeclarationPrefix {
+    private var commentDepth: Int64 = 0
+    private var argumentDepth: Int64 = 0
+    private var deprecated = false
+
+    public func consume(line: String): (String, String) {
+        let chars = line.toRuneArray()
+        let code = StringBuilder()
+        var i = 0
+        var quoted = r'\0'
+        while (i < chars.size) {
+            let ch = chars[i]
+            let next = if (i + 1 < chars.size) { chars[i + 1] } else { r'\0' }
+            i += 1
+            if (quoted != r'\0') {
+                if (argumentDepth == 0) { code.append(ch) }
+                if (ch == r'\\' && i < chars.size) {
+                    if (argumentDepth == 0) { code.append(next) }
+                    i += 1
+                } else if (ch == quoted) { quoted = r'\0' }
+                continue
+            }
+            if (ch == r'/' && next == r'*') { commentDepth += 1; i += 1; continue }
+            if (commentDepth > 0) {
+                if (ch == r'*' && next == r'/') { commentDepth -= 1; i += 1 }
+                continue
+            }
+            if (ch == r'/' && next == r'/') { break }
+            if (ch == r'"' || ch == r"'" || ch == r'`') { quoted = ch }
+            if (argumentDepth > 0) {
+                if (ch == r'[') { argumentDepth += 1 }
+                if (ch == r']') { argumentDepth -= 1 }
+                continue
+            }
+            if (ch == r'@' && code.toString().trimAscii() == "") {
+                let name = cangjieSourceLeadingIdentifier(String(chars[i..chars.size]))
+                if (name == "Deprecated") { deprecated = true }
+                i += name.size
+                while (i < chars.size && (chars[i] == r' ' || chars[i] == r'\t')) { i += 1 }
+                if (i < chars.size && chars[i] == r'[') { argumentDepth = 1; i += 1 }
+                continue
+            }
+            code.append(ch)
+        }
+        let raw = code.toString().trimAscii()
+        let availability = if (deprecated) { "deprecated" } else { "stable" }
+        if (raw != "") { deprecated = false }
+        (raw, availability)
+    }
 }
 
 public func extractCangjieSourceSymbolRecords(relativePath: String, content: String, sourceSet: String, resolution: CangjieVersionResolution): CangjieTypedRecordResult {
@@ -89,17 +167,18 @@ public func extractCangjieSourceSymbolRecords(relativePath: String, content: Str
     result.records.add(cangjieSourceAvailabilityRecord(cleanPath, moduleName, cleanSet, resolution, source))
 
     let lines = content.split("\n")
+    let prefix = SourceDeclarationPrefix()
     var currentReceiver = ""
     var receiverDepth: Int64 = -1
     var braceDepth: Int64 = 0
     var i: Int64 = 0
     while (i < lines.size) {
-        let raw = cangjieSourceStripLineComment(lines[i]).trimAscii()
+        let (raw, availability) = prefix.consume(lines[i])
         let beforeDepth = braceDepth
         if (raw.startsWith("public class ") || raw.startsWith("public struct ") || raw.startsWith("public enum ") || raw.startsWith("public interface ")) {
             let typeName = cangjieSourceSymbolNameAfterTypePrefix(raw)
             if (typeName != "") {
-                result.records.add(cangjieSourceSymbolCardRecord(cleanPath, moduleName, imports, typeName, raw, "", cleanSet, resolution, source, false, ""))
+                result.records.add(cangjieSourceSymbolCardRecord(cleanPath, moduleName, imports, typeName, raw, "", cleanSet, resolution, source, availability, false, ""))
                 currentReceiver = typeName
                 receiverDepth = beforeDepth
             }
@@ -110,13 +189,13 @@ public func extractCangjieSourceSymbolRecords(relativePath: String, content: Str
                 receiverDepth = beforeDepth
             }
         } else if (raw.startsWith("public func ")) {
-            let signature = cangjieSourceCollectSignature(lines, i)
+            let signature = cangjieSourceCollectSignature(lines, i, raw)
             let funcName = cangjieSourceSymbolNameAfterPrefix(raw, "public func ")
             if (funcName != "") {
                 let incomplete = !signature.contains(")")
                 let diagnostic = if (incomplete) { "symbol_signature_incomplete" } else { "" }
                 let symbolKey = if (currentReceiver != "") { "${currentReceiver}.${funcName}" } else { funcName }
-                result.records.add(cangjieSourceSymbolCardRecord(cleanPath, moduleName, imports, symbolKey, signature, currentReceiver, cleanSet, resolution, source, incomplete, diagnostic))
+                result.records.add(cangjieSourceSymbolCardRecord(cleanPath, moduleName, imports, symbolKey, signature, currentReceiver, cleanSet, resolution, source, availability, incomplete, diagnostic))
                 if (incomplete) {
                     result.addDiagnostic("${symbolKey}:symbol_signature_incomplete")
                 }
@@ -174,7 +253,7 @@ private func cangjieSourceAvailabilityRecord(relativePath: String, moduleName: S
     record
 }
 
-private func cangjieSourceSymbolCardRecord(relativePath: String, moduleName: String, imports: ArrayList<String>, symbolKey: String, signature: String, receiver: String, sourceSet: String, resolution: CangjieVersionResolution, source: CangjieVersionSource, incomplete: Bool, diagnostic: String): CangjieTypedRecord {
+private func cangjieSourceSymbolCardRecord(relativePath: String, moduleName: String, imports: ArrayList<String>, symbolKey: String, signature: String, receiver: String, sourceSet: String, resolution: CangjieVersionResolution, source: CangjieVersionSource, availability: String, incomplete: Bool, diagnostic: String): CangjieTypedRecord {
     let record = cangjieSourceBaseRecord(relativePath, moduleName, sourceSet, resolution, source)
     let cleanSignature = cangjieSourceNormalizeSignature(signature)
     record.recordKind = CangjieTypedRecordKinds.SYMBOL_CARD
@@ -183,7 +262,7 @@ private func cangjieSourceSymbolCardRecord(relativePath: String, moduleName: Str
     record.symbol = symbolKey
     record.heading = moduleName
     record.sectionId = "${moduleName}#${symbolKey}"
-    record.content = cangjieSourceSymbolCardContent(symbolKey, moduleName, imports, cleanSignature, receiver, "stable", diagnostic)
+    record.content = cangjieSourceSymbolCardContent(symbolKey, moduleName, imports, cleanSignature, receiver, availability, diagnostic)
     record.citation = "${source.sourceRepo}@${source.resolvedCommit}:${relativePath}#${symbolKey}"
     record.contentHash = cangjieTypedRecordContentHash(record.sourceId, record.content)
     record.diagnostic = diagnostic
@@ -462,12 +541,12 @@ private func cangjieSourceLeadingModuleName(raw: String): String {
     out.toString()
 }
 
-private func cangjieSourceCollectSignature(lines: Array<String>, start: Int64): String {
+private func cangjieSourceCollectSignature(lines: Array<String>, start: Int64, declaration: String): String {
     var out = ""
     var i = start
     var consumed: Int64 = 0
     while (i < lines.size && consumed < CangjieSourceSymbolLimits.MAX_SIGNATURE_LINES) {
-        let trimmed = cangjieSourceStripLineComment(lines[i]).trimAscii()
+        let trimmed = if (i == start) { declaration } else { cangjieSourceStripLineComment(lines[i]).trimAscii() }
         if (trimmed != "") {
             if (out != "") {
                 out += " "

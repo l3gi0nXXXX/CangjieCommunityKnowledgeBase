@@ -1,6 +1,7 @@
 package cangjie_community_knowledge_base_test
 
 import std.collection.{ArrayList, HashSet}
+import std.env.getTempDirectory
 import std.fs.{Directory, File, Path, exists, remove}
 import std.process.launch
 import std.unittest.*
@@ -252,6 +253,74 @@ private func p4RuntimeSourceLock(sourceId: String): CkbReproSourceLock {
 
 @Test
 public class CkbReproBuildInputsRuntimeTest {
+    @TestCase
+    public func bindEachMountedSourceToItsOwnCommitAndOriginalPath(): Unit {
+        let root = Directory.createTemp(getTempDirectory())
+        try {
+            let text = "package demo\npublic func run(): Unit {}\n"
+            let backend = P4RuntimeMaterialBackend()
+            backend.content = text.toArray()
+            let lock = CkbReproSourceLock()
+            for ((role, name, commit) in [("std", "a", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+                ("std_source", "b", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+                ("stdx", "c", "cccccccccccccccccccccccccccccccccccccccc")]) {
+                let entry = p4RuntimeSourceLock("source/${name}").entries[0]
+                entry.repository = "https://example.invalid/${name}.git"
+                entry.path = "original/${name}.cj"
+                entry.assemblyPath = "mounted/${name}.cj"
+                entry.assemblyRole = role
+                entry.outputKind = "SOURCE_SYMBOL"
+                entry.commit = commit
+                entry.fileHash = benchmarkGapSha256(text)
+                lock.entries.add(entry)
+            }
+            let materializer = CkbFilesystemOwnedSourceMaterializer(root.join("owned").toString())
+            let materials = materializer.materialize(lock, buildCkbSourceMaterialsManifest(lock), backend)
+            @Expect(materials.ok, true)
+            let result = CkbFirstInitReproSourceAssembler().assemble(materials, lock)
+            @Expect(result.ok, true)
+            for (entry in lock.entries) {
+                var matched = 0
+                for (record in result.typed) {
+                    if (record.path != entry.assemblyPath) { continue }
+                    @Expect(record.resolvedCommit, entry.commit)
+                    @Expect(record.sourceRef, entry.commit)
+                    @Expect(record.citation, "${entry.repository}@${entry.commit}:${entry.path}#${record.symbol}")
+                    matched += 1
+                }
+                @Expect(matched, 3)
+            }
+            @Expect(materializer.cleanup(materials), true)
+        } finally {
+            if (exists(root)) { remove(root, recursive: true) }
+        }
+    }
+
+    @TestCase
+    public func rejectMissingCommitAndConflictingMountedSources(): Unit {
+        let root = Directory.createTemp(getTempDirectory())
+        try {
+            let lock = p4RuntimeSourceLock("source/a")
+            let first = lock.entries[0]
+            first.assemblyRole = "std"
+            first.path = "a.cj"
+            first.commit = ""
+            @Expect(buildCkbSourceMaterialsManifest(lock).ready, false)
+            first.commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            let second = p4RuntimeSourceLock("source/b").entries[0]
+            second.path = "b.cj"
+            second.assemblyRole = "std_source"
+            second.assemblyPath = first.path
+            lock.entries.add(second)
+            let materializer = CkbFilesystemOwnedSourceMaterializer(root.join("owned").toString())
+            let result = materializer.materialize(lock, buildCkbSourceMaterialsManifest(lock), P4RuntimeMaterialBackend())
+            @Expect(result.ok, false)
+            @Expect(result.diagnostic, "owned_source_target_contract_invalid")
+        } finally {
+            if (exists(root)) { remove(root, recursive: true) }
+        }
+    }
+
     @TestCase
     public func publicInventoryIdentityIsThirdPartyRecomputableSha256(): Unit {
         let typed = CangjieTypedRecord()

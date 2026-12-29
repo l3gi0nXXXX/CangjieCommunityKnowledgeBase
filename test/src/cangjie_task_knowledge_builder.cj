@@ -393,9 +393,9 @@ private func cangjieTaskAppendMatchedEvidence(pack: CangjieTaskKnowledgePack, do
     // A selected declaration must carry its real signature even when no
     // runnable example can be derived. Mention-derived cards remain examples.
     let isAtom = record.recordKind == CangjieTypedRecordKinds.KNOWLEDGE_ATOM
-    let knowledge = if (isAtom) { cangjieTaskAtomField(record.chunk, "Knowledge:") }
-        else { utf8SafePrefix(redactSensitive(doc.text), 2048) }
-    let example = if (isAtom) { cangjieTaskAtomField(record.chunk, "Example:") } else { "" }
+    let fields = if (isAtom) { cangjieAtomServingFields(record.chunk) } else { (doc.text, "") }
+    let knowledge = utf8SafePrefix(redactSensitive(fields[0]), 2048)
+    let example = if (isAtom) { utf8SafePrefix(redactSensitive(fields[1]), 2048) } else { "" }
     let evidence = CangjieMatchedEvidence()
     evidence.sourceId = doc.sourceId
     evidence.title = utf8SafePrefix(redactSensitive(doc.title), 512)
@@ -405,16 +405,6 @@ private func cangjieTaskAppendMatchedEvidence(pack: CangjieTaskKnowledgePack, do
     evidence.knowledge = knowledge
     evidence.example = example
     pack.matchedEvidence.add(evidence)
-}
-
-private func cangjieTaskAtomField(text: String, prefix: String): String {
-    for (line in text.split("\n")) {
-        let clean = line.trimAscii()
-        if (clean.startsWith(prefix)) {
-            return utf8SafePrefix(redactSensitive(clean.replace(prefix, "").trimAscii()), 2048)
-        }
-    }
-    ""
 }
 
 private func cangjieTaskAppendExamples(pack: CangjieTaskKnowledgePack, record: NormalizedRecord): Unit {

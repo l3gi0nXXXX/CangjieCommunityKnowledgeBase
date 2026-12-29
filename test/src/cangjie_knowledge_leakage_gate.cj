@@ -131,7 +131,7 @@ public func collectCangjieStudentRecordDiagnostics(record: NormalizedRecord,
             cangjieLeakageAddDiagnostic(result,
                 cangjieLeakageRejected("knowledgeAtom", "atom_projection_invalid"))
         }
-        let projection = cangjieLeakageAtomProjection(record.chunk)
+        let projection = cangjieAtomServingFields(record.chunk)
         if (validateKnowledgeAtomServingProjection(projection[0], projection[1]) != "") {
             cangjieLeakageAddDiagnostic(result,
                 cangjieLeakageRejected("chunk", "student_knowledge_leakage_blocked"))
@@ -430,15 +430,33 @@ private func cangjieLeakageCompositeArtifact(raw: String): Bool {
     markers >= 2
 }
 
-private func cangjieLeakageAtomProjection(chunk: String): (String, String) {
-    var knowledge = ""
-    var example = ""
-    for (line in chunk.split("\n")) {
+// The safety gate and the task pack must see the same continuation lines.
+// An empty knowledge field fails validateKnowledgeAtomServingProjection.
+func cangjieAtomServingFields(chunk: String): (String, String) {
+    let knowledge = StringBuilder()
+    let example = StringBuilder()
+    var hasKnowledge = false
+    var hasExample = false
+    for (line in chunk.replace("\r\n", "\n").split("\n")) {
         let clean = line.trimAscii()
-        if (clean.startsWith("Knowledge:")) { knowledge = clean.replace("Knowledge:", "").trimAscii() }
-        if (clean.startsWith("Example:")) { example = clean.replace("Example:", "").trimAscii() }
+        if (clean.startsWith("Knowledge:") || clean.startsWith("Example:")) {
+            let isExample = clean.startsWith("Example:")
+            if (hasExample || (isExample && !hasKnowledge) || (!isExample && hasKnowledge)) { return ("", "") }
+            hasKnowledge = true
+            hasExample = isExample
+            let prefix = if (isExample) { "Example:" } else { "Knowledge:" }
+            let value = if (isExample) { example } else { knowledge }
+            let runes = clean.toRuneArray()
+            for (i in prefix.toRuneArray().size..runes.size) { value.append(runes[i]) }
+        } else if (hasKnowledge) {
+            let value = if (hasExample) { example } else { knowledge }
+            value.append("\n")
+            value.append(line)
+        } else if (clean != "") {
+            return ("", "")
+        }
     }
-    (knowledge, example)
+    (knowledge.toString().trimAscii(), example.toString().trimAscii())
 }
 
 private func cangjieLeakageRejected(field: String, reason: String): CangjieStudentKnowledgeDiagnostic {

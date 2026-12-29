@@ -664,6 +664,28 @@ private func ckbReproFirstInitRoleRoot(role: String): String {
     else { "" }
 }
 
+private func ckbScanLockedSymbols(root: String, role: String,
+    lock: CkbReproSourceLock, resolution: CangjieVersionResolution): CangjieTypedRecordResult {
+    let files = HashMap<String, (CangjieVersionSource, String)>()
+    for (entry in lock.entries) {
+        if (ckbReproFirstInitRoleRoot(entry.assemblyRole) != role) { continue }
+        let mounted = ckbReproSourceAssemblyPath(entry)
+        if (entry.sourceType != "external_git" || files.contains(mounted)) {
+            let invalid = CangjieTypedRecordResult()
+            invalid.addDiagnostic("source_symbol_binding_invalid")
+            return invalid
+        }
+        let source = CangjieVersionSource()
+        source.sourceSet = role
+        source.sourceRepo = entry.repository
+        source.sourceRef = entry.commit
+        source.refKind = "commit"
+        source.resolvedCommit = entry.commit
+        files[mounted] = (source, entry.path)
+    }
+    scanCangjieBoundSourceSymbols(root, role, resolution, Some(files))
+}
+
 public class CkbFirstInitReproSourceAssembler <:
     CkbReproActualSourceAssembler {
     public init() {}
@@ -697,9 +719,7 @@ public class CkbFirstInitReproSourceAssembler <:
                 scanCangjieDocsRootFull("${materials.root}/${roleRoot}",
                     resolution)
             } else {
-                scanCangjieSourceSymbolsRoot("${materials.root}/${roleRoot}",
-                    if (roleRoot == "std") { CangjieSourceSets.STD }
-                    else { CangjieSourceSets.STDX }, resolution)
+                ckbScanLockedSymbols("${materials.root}/${roleRoot}", roleRoot, lock, resolution)
             }
             if (!scanned.ok && ckbReproRoleRequiresTypedScan(roleRoot, lock)) {
                 out.diagnostic = "first_init_source_assembly_failed"
@@ -716,8 +736,8 @@ public class CkbFirstInitReproSourceAssembler <:
 }
 
 public func ckbFirstInitReproAssemblerIdentityHash(): String {
-    benchmarkGapSha256("ckb-first-init-repro-assembler-v2|docs-full|" +
-        "source-symbols|generic-knowledge-atoms-v1|dedupe")
+    benchmarkGapSha256("ckb-first-init-repro-assembler-v3|docs-full|" +
+        "locked-symbols-with-availability|generic-knowledge-atoms-v1|dedupe")
 }
 
 public func ckbReproPublicBuildInputRoles(

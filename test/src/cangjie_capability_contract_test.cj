@@ -227,6 +227,32 @@ public class CangjieCapabilityContractTest {
         @Expect(pack.matchedEvidence[0].sourceId.startsWith("knowledge-atom-"), true)
     }
 
+    @TestCase
+    public func multilineAtomPreservesKnowledgeAndExampleInJson(): Unit {
+        let knowledge = "排序🙂 sort\n保留 Knowledge: 字样"
+        let example = "import std.collection.*\nimport std.sort.*\n\nmain() {\n    // Example: 中文🙂\n    let xs = ArrayList<Int64>([2, 1])\n    sort(xs)\n}"
+        let chunk = "Knowledge: ${knowledge}\nExample: ${example}".replace("\n", "\r\n")
+        let atom = r3AtomRecord("knowledge-atom-sort", chunk)
+        @Expect(cangjieStudentRecordDiagnostic(atom).ok, true)
+        let pack = c145pGapPack([atom], "generic", "sorting", 1, taskText: "sort ArrayList")
+        let matched = JsonValue.fromStr(cangjieTaskKnowledgePackJson(pack)).asObject()
+            .get("matchedEvidence").getOrThrow().asArray().getItems()
+        @Assert(matched.size, 1)
+        let evidence = matched[0].asObject()
+        @Expect(evidence.get("knowledge").getOrThrow().asString().getValue(), knowledge)
+        @Expect(evidence.get("example").getOrThrow().asString().getValue(), example)
+    }
+
+    @TestCase
+    public func multilineAtomRejectsAmbiguousOrUnsafeContinuation(): Unit {
+        let longText = c145pRepeat("中文🙂", 1400)
+        for (chunk in ["Example: early\nKnowledge: later", "Knowledge: a\nKnowledge: b",
+            "Knowledge: a\nExample: b\n  Example: c", "Knowledge: a\nExample: b\n${longText}",
+            "Knowledge: a\nExample: b\nhidden_test", "Knowledge: a\ncanonical_solution\nExample: b"]) {
+            @Expect(cangjieStudentRecordDiagnostic(r3AtomRecord("knowledge-atom-invalid", chunk)).ok, false)
+        }
+    }
+
     // R3: anonymous atoms are selected by semantic evidence, not benchmark identity.
     @TestCase
     public func c145pAnonymousAtomIsStableFirstAndModelReadable(): Unit {

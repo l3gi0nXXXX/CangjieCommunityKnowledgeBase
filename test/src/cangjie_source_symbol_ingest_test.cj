@@ -8,6 +8,59 @@ import std.unittest.testmacro.*
 @Test
 public class CangjieSourceSymbolIngestTest {
     @TestCase
+    public func deprecatedOnlyAppliesToAnnotatedOverload(): Unit {
+        let parsed = extractCangjieSourceSymbolRecords("std/codec.cj", """
+package std.codec
+@Deprecated[
+    message: "使用新版🙂，参数 ] 或 [，https://example.invalid"
+]
+// 用户可见的说明
+public func encode(value: String): Unit {}
+public func encode(value: Int64): Unit {}
+@Deprecated[message: "使用 fresh()"] public func legacy(): Unit {}
+""", CangjieSourceSets.STD, cangjieP3SourceSymbolResolution(CangjieSourceSets.STD))
+        var found = 0
+        for (record in parsed.records) {
+            if (record.symbol != "encode") { continue }
+            let expected = if (record.content.contains("value: String")) { "deprecated" } else { "stable" }
+            @Expect(cangjieP3SourceField(record.content, "availability"), expected)
+            let card = extractCangjieSymbols(cangjieTypedRecordToNormalized(record, KnowledgeMetadata()))
+            @Expect(card.size, 1)
+            @Expect(card[0].availability, expected)
+            found += 1
+        }
+        @Expect(found, 2)
+        @Expect(cangjieP3SourceFieldForSymbol(parsed, "legacy", "availability"), "deprecated")
+        @Expect(cangjieP3SourceSymbolSignature(parsed, "legacy"), "public func legacy(): Unit")
+    }
+
+    @TestCase
+    public func deprecationDoesNotLeakThroughCommentsOrPrivateMembers(): Unit {
+        let parsed = extractCangjieSourceSymbolRecords("std/example.cj", """
+package std.example
+/*
+@Deprecated
+public func phantom(): Unit {}
+*/
+@DeprecatedExtra
+public func fresh(): Unit {}
+@Deprecated
+private func internalHelper(): Unit {}
+// @Deprecated
+public func clean(): Unit {}
+@Deprecated
+public struct Old {
+    public func member(): Unit {}
+}
+""", CangjieSourceSets.STD, cangjieP3SourceSymbolResolution(CangjieSourceSets.STD))
+        @Expect(cangjieP3SourceHasSymbol(parsed, "phantom"), false)
+        for (symbol in ["fresh", "clean", "Old.member"]) {
+            @Expect(cangjieP3SourceFieldForSymbol(parsed, symbol, "availability"), "stable")
+        }
+        @Expect(cangjieP3SourceFieldForSymbol(parsed, "Old", "availability"), "deprecated")
+    }
+
+    @TestCase
     public func p2Ut001ExtendGenericReceiverGeneratesArrayListAddAlias(): Unit {
         let result = extractCangjieSourceSymbolRecords("src/std/collection/arraylist_ext.cj", """
 package std.collection

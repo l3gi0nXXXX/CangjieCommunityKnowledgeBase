@@ -57,12 +57,14 @@ public class CkbReproManifestTest {
             mode: "execution")
         @Expect(execution.ok, true)
         @Expect(execution.treeHash,
-            "sha256:d9da41c392b85c2ceade8016f8bae72df70e3abf03b4aa140af0f3f31580d757")
+            "sha256:fbf34ed1a9c9850be18f7965ba193809bf12808bf02a6b25a09b006930de170d")
+        var scannerListed = false
         var bundleListed = false
         var plusAuthorityListed = false
         var skillPreservationListed = false
         var rulePreservationListed = false
         for (file in critical[1].files) {
+            if (file.path == "src/cangjie_source_symbol_ingest.cj") { scannerListed = true }
             if (file.path == "src/ckb_repro_bundle.cj") { bundleListed = true }
             if (file.path == "src/cangjie_skill_preservation_contract.cj") { skillPreservationListed = true }
             if (file.path == "src/cangjie_rule_preservation_contract.cj") { rulePreservationListed = true }
@@ -70,6 +72,7 @@ public class CkbReproManifestTest {
                 plusAuthorityListed = true
             }
         }
+        @Expect(scannerListed, true)
         @Expect(bundleListed, true)
         @Expect(plusAuthorityListed, true)
         @Expect(skillPreservationListed, true)
