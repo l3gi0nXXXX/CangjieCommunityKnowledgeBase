@@ -1,28 +1,60 @@
-# CangjieCommunityKnowledgeBase
+# CangjieCommunityKnowledgeBase (CKB)
 
-An independent Cangjie `cjpm` baseline for the Cangjie community knowledge base.
-The default implementation is offline unless a config enables network access:
-it provides deterministic source scope, storage layout, normalization,
-simplified text/symbol/hybrid search, evidence-pack APIs, scheduler execution,
-service lifecycle, backup/restore, scoped freshness policies, and ACP-style
-offline curation lifecycle tests.
+CKB 为仓颉开发工具和代码模型提供带来源的知识检索。它把文档、标准库源码和经过审核的知识条目整理为可查询的索引，通过 CLI、MCP 和 HTTP 返回 API 声明、示例与引用。默认使用本地数据，联网同步和向量后端需要单独配置。
+
+## 当前数据与评测结果
+
+截至 2026-12-30，最近一次正式 Student 评测完成于 2026-12-04。GLM-5.2 对 164 道 Cangjie-HumanEval 题各生成一次答案，Base 和 Plus 使用同一份答案。
+
+| 统计口径 | 通过数 | pass@1 |
+| --- | ---: | ---: |
+| Base | 158 / 164 | 96.34% |
+| Base 与 Plus 均通过 | 156 / 164 | 95.12% |
+
+6 道题未通过 Base，另有 2 道通过 Base 但未通过 Plus。正式评测使用 `api-facts-reviewed-r1-20261202`，共 7,833 条记录。下表中的本地快照尚未进行新一轮正式评测。
+
+| 本地快照（2026-12-29 验证） | 状态 |
+| --- | --- |
+| 版本 | `api-facts-locked-r27-20261225` |
+| 知识记录 / 文本索引 | 8,039 / 8,039 |
+| 符号索引 | 6,298 |
+| 向量索引 | 0，向量后端处于 `degraded` 状态 |
+
+R27 将标准库和扩展库的符号引用绑定到仓库、提交和源码路径。4,490 张可见符号卡均能定位来源，其中 271 张标记为弃用。当前版本还修复了多行示例在知识包中只保留首行的问题。2026-12-29 的业务回归通过 1,947 项测试，未跳过任何用例。
+
+## 本地查询
+
+运行时数据不随 Git 仓库分发。首次使用请先完成下方构建，再按[恢复知识库](docs/reproducibility/restore-knowledge-base.md)或[从源码重建](docs/reproducibility/rebuild-from-source.md)准备数据。已有本地知识库时，从仓库根目录执行以下只读检查。
+
+```bash
+store="$PWD/ckb-data"
+./target/release/bin/main --store "$store" status
+./target/release/bin/main --store "$store" query "ArrayList.add"
+```
+
+先核对 `activeKnowledgeVersion` 和 `indexKinds`，再检查查询返回的 `knowledgeVersion` 及来源数量。上述 R27 快照查询返回 4 条源码证据。不同版本的结果可能不同。若记录数为零，先检查 `--store` 指向的目录和快照状态。
 
 ## Layout
 
 - `src/`: Cangjie implementation and CLI entrypoint.
-- `test/`: Cangjie unittest coverage for the Phase 10 baseline.
+- `test/`: Unit, contract and regression tests for the knowledge base.
 - `integration-test/`: explicit long-running full 164-case certification tests.
 - `docs/`: architecture and operating notes.
-- `data/`: required knowledge storage layers.
+- `data/`: tracked storage layout. Local snapshots live under `ckb-data/`.
+- `reproducibility/`: versioned manifests and environment constraints.
 - `LICENSE`: project license.
 
 ## Build and Test
 
+Use Cangjie SDK 1.0.0. Set `CANGJIE_SDK_ROOT` to its installation directory and `MAGIC_PATH` to the CangjieMagic checkout containing the platform-specific stdx libraries listed in `cjpm.toml`. Run each block from the repository root.
+
 ```bash
 : "${CANGJIE_SDK_ROOT:?set CANGJIE_SDK_ROOT to the extracted SDK root}"
 source "${CANGJIE_SDK_ROOT}/envsetup.sh"
+export MAGIC_PATH="${MAGIC_PATH:?set MAGIC_PATH to the CangjieMagic root}"
 cjpm clean
 cjpm build -i
+cjpm test -j 1
 
 cd test
 cjpm clean
@@ -47,14 +79,9 @@ The integration test constructs the 164-case runner proof once and reuses it
 for both certified publication/tamper rejection and polluted-candidate
 rejection.
 
-## 复现 HumanEval 158/164
+## 复现 HumanEval 158/164（历史 W7 基线）
 
-W7 已完成 portable 真实 Student 164-case 运行：strict pass@1 为 158/164，
-raw pass@1 为 160/164，达到发布门槛 strict >= 151。6 个 strict failure
-由 2 个业务失败、2 个协议无效和 2 个 transport unresolved 组成；用户接受本轮
-结果，不再重试。路径治理前的 strict 151/164、raw 158/164 仅保留为历史对照。
-
-冻结身份：
+以下文档对应仓库内的 W7 portable 参考运行。该轮 strict pass@1 为 158/164，raw pass@1 为 160/164。W7 的 strict 数值恰好与 12 月正式评测的 Base 相同，两轮的知识版本和计分口径不同。复现 W7 时请使用以下冻结身份。
 
 - knowledgeVersion：`ckb-first-init-1-0-0-candidate`
 - records / vector points：7,817 / 7,817
@@ -62,11 +89,7 @@ raw pass@1 为 160/164，达到发布门槛 strict >= 151。6 个 strict failure
 - reference：`reproducibility/manifests/reference-run.json`
 - public evidence hash：`sha256:5e7fbb60be8bb6c8660a758cbf86d432103c748130fddbe29f6885e552fe4516`
 
-目的：让第三方恢复或重建同一套 portable CKB，并使用自己的 Claude Code、
-GLM-5.2 凭据和 CKB MCP 执行独立测试。普通 tag 与 Release URL 由 W11 定稿；
-当前文档不虚构尚未创建的发布身份。
-
-复现入口：
+复现的目的是让第三方恢复或重建同一套 portable CKB，使用自己的 Claude Code、GLM-5.2 凭据和 CKB MCP 独立测试。
 
 - [复现文档导航](docs/reproducibility/README.md)
 - [快速开始](docs/reproducibility/quick-start.md)
@@ -80,10 +103,9 @@ GLM-5.2 凭据和 CKB MCP 执行独立测试。普通 tag 与 Release URL 由 W1
 - [故障处理](docs/reproducibility/troubleshooting.md)
 - [发布维护手册](docs/reproducibility/release-maintainer-runbook.md)
 
-通过标准：reference manifest、知识身份、记录/向量计数和公共证据 hash 一致；
-独立复现结果必须如实报告，不与其他运行拼接。
+通过标准是参考清单、知识身份、记录数、向量数和公共证据哈希均一致。每轮独立报告结果。
 
-失败处理：身份或 hash 不一致时停止；不得修改知识、结果或评测工件来追求更高分数。
+失败处理遵循复现文档。身份或哈希不一致时停止并核查输入，保留原始评测记录。
 
 ## CLI
 
